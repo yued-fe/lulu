@@ -7,6 +7,7 @@
  * @edited  20-06-26 @ziven27
  * @edited  20-12-01 by zhangxinxu method extends from <dialog>
  * @edited  24-04-15 by zhangxinxu support modal dialog
+ * @edited  26-11-04 by zhangxinxu remove polyfill and use AI to improve
  */
 
 const Dialog = (() => {
@@ -18,6 +19,18 @@ const Dialog = (() => {
     const CL = {
         add: (...arg) => `ui-${DIALOG}-${arg.join('-')}`,
         toString: (value) => `ui-${value || DIALOG}`
+    };
+
+    // 空回调，用于判断用户是否真的设置了回调
+    const NOOP = function () {};
+
+    // 是否处于模态状态，不支持:modal选择器的浏览器按false处理
+    const funIsModal = function (ele) {
+        try {
+            return ele.matches(':modal');
+        } catch (e) {
+            return false;
+        }
     };
 
     /**
@@ -40,12 +53,9 @@ const Dialog = (() => {
                 // 关闭按钮
                 closable: true,
                 // 弹框显示、隐藏、移除的回调
-                onShow: function () {
-                },
-                onHide: function () {
-                },
-                onRemove: function () {
-                },
+                onShow: NOOP,
+                onHide: NOOP,
+                onRemove: NOOP,
                 ...options
             };
 
@@ -59,7 +69,7 @@ const Dialog = (() => {
             dialog.addEventListener('DOMContentLoaded', () => {
                 // 务必有传参
                 // 否则不会对初始元素进行处理
-                if (JSON.stringify(options) != '"{}"') {
+                if (Object.keys(options).length) {
                     // 改变参数，会自动触发DOM元素内容的变化
                     dialog.setParams({
                         ...objParams
@@ -94,107 +104,112 @@ const Dialog = (() => {
         }
     }
 
-    // 对不支持<dialog>元素的浏览器进行polyfill
-    // 仅polyfill部分主要功能
-    const DialogPolyfill = function (dialog) {
-        this.element = {
-            dialog: dialog
-        };
-        // aria支持
-        if (!dialog.hasAttribute('role')) {
-            dialog.setAttribute('role', 'dialog');
+    // 弹框元素的方法表
+    // 所有实例共享同一份实现，避免每次注册都重复创建
+    let objDialogMethods = null;
+    const funGetDialogMethods = function (funCreate) {
+        if (!objDialogMethods) {
+            objDialogMethods = funCreate();
         }
-        // 内置方法
-        dialog.show = this.show.bind(this);
-        dialog.showModal = this.showModal.bind(this);
-        dialog.close = this.close.bind(this);
-        // 自定义方法
-        dialog.zIndex = this.zIndex.bind(this);
 
-        Object.defineProperty(dialog, 'open', {
-            set: this.setOpen.bind(this),
-            get: dialog.hasAttribute.bind(dialog, 'open')
-        });
+        return objDialogMethods;
     };
 
-    DialogPolyfill.prototype = {
-        get dialog () {
-            return this.element.dialog;
-        },
-        show () {
-            this.setOpen(true);
-            // 层级最高
-            this.zIndex();
-        },
-        showModal () {
-            this.setOpen(true);
-        },
-        close () {
-            this.setOpen(false);
-            // 原生<dialog>就有close事件
-            this.dialog.dispatchEvent(new CustomEvent('close', {
-                bubbles: false,
-                cancelable: false
-            }));
-        },
-        setOpen (value) {
-            if (value) {
-                this.dialog.setAttribute('open', '');
-            } else {
-                this.dialog.removeAttribute('open');
-            }
-        },
+    /**
+     * alert 和 confirm 弹框的公共处理
+     * @param  {Object} dialog      <dialog>元素
+     * @param  {String} strType     'alert' 或 'confirm'
+     * @param  {String} content     提示文字或者提示HTML片段
+     * @param  {Object} options     提示可选参数
+     * @return {Object}             返回当前<dialog>元素对象
+     */
+    const funRemind = function (dialog, strType, content, options) {
+        if (!content) {
+            return;
+        }
 
-        /**
-         * 弹框元素zIndex实时最大化
-         * 原生dialog无需此能力（更正，浏览器变化，现在也需要了）
-         * @return {[type]} [description]
-         */
-        zIndex () {
-            var dialog = this.dialog;
-            // 原生元素需要
-            if (this.matches && this.matches('dialog')) {
-                dialog = this;
-            }
-            // 返回eleTarget才是的样式计算对象
-            const objStyleTarget = window.getComputedStyle(dialog);
-            // 此时元素的层级
-            const numZIndexTarget = objStyleTarget.zIndex;
-            // 用来对比的层级，也是最小层级
-            let numZIndexNew = 19;
+        const isAlert = strType === 'alert';
 
-            // 只对<body>子元素进行层级最大化计算处理
-            [...document.body.children].forEach(function (eleChild) {
-                const objStyleChild = window.getComputedStyle(eleChild);
+        // 提示框的默认参数
+        const defaults = {
+            title: '',
+            // 类型, 'remind', 'success', 'warning', 'danger', 或者任意 'custom'
+            type: isAlert ? 'remind' : 'danger',
+            buttons: isAlert ? [{}] : [{}, {}]
+        };
+        // 最终参数
+        const objParams = {
+            ...defaults,
+            ...options
+        };
 
-                const numZIndexChild = objStyleChild.zIndex * 1;
+        if (objParams.type === 'error' || objParams.type === 'fail') {
+            objParams.type = 'danger';
+        }
+        if (objParams.type === 'primary') {
+            objParams.type = 'remind';
+        }
 
-                if (numZIndexChild && (dialog !== eleChild && objStyleChild.display !== 'none')) {
-                    numZIndexNew = Math.max(numZIndexChild + 1, numZIndexNew);
-                }
-            });
-
-            if (numZIndexNew !== numZIndexTarget) {
-                dialog.style.zIndex = numZIndexNew;
+        // 按钮类型默认和弹框类型一致
+        if (objParams.buttons.length && !objParams.buttons[0].type) {
+            objParams.buttons[0].type = objParams.type;
+            // 如果是自定义类型，则使用默认类型作为按钮类型
+            if (/^remind|success|warning|danger$/.test(objParams.type) === false) {
+                objParams.buttons[0].type = defaults.type;
             }
         }
+
+        // 使用 template 解析，比 DOMParser 轻量，也不会有资源加载等副作用
+        const eleTemplate = document.createElement('template');
+        eleTemplate.innerHTML = content;
+        const nodes = eleTemplate.content.childNodes;
+
+        // 纯文本包裹一层段落，多节点包裹一层容器
+        let strContent = content;
+
+        if (nodes.length == 1) {
+            if (nodes[0].nodeType === 3) {
+                strContent = '<p class="' + CL.add('wrap') + '">' + content + '</p>';
+            }
+        } else {
+            strContent = '<div class="' + CL.add('wrap') + '">' + content + '</div>';
+        }
+
+        // 主体内容更新
+        strContent = '<div class="' + CL.add(objParams.type) + ' ' + CL.add(strType) + '">' + strContent + '</div>';
+
+        dialog.setParams({
+            width: 'auto',
+            title: objParams.title,
+            buttons: objParams.buttons,
+            content: strContent
+        });
+
+        dialog.type = strType;
+
+        // 已打开状态下直接 showModal 会报错，因此先静默关闭
+        // 不派发 hide 事件，避免"打开前先触发一次关闭"的回调
+        if (dialog.open) {
+            dialog.isCloseSilent = true;
+            dialog.close();
+        }
+        dialog.showModal();
+
+        return dialog;
     };
 
     // 对弹框元素进行方法注册
     const funDialogRegist = function (dialog) {
-        if (dialog.hide && dialog.button) {
-            // 已经注册过
+        // 已经注册过，不重复处理
+        if (dialog.isConnectedCallback) {
             return;
-        }
-        if ('open' in document.createElement('dialog') == false) {
-            new DialogPolyfill(dialog);
         }
 
         // 自定义的方法支持
         // 全新的remove和show方法
         // 新增hide, alert, confirm等方法
         if (dialog.getAttribute('is') == 'ui-dialog') {
-            Object.defineProperties(dialog, {
+            Object.defineProperties(dialog, funGetDialogMethods(() => ({
                 // 劫持原生的open属性
                 open: {
                     get () {
@@ -206,24 +221,31 @@ const Dialog = (() => {
                 },
                 setParams: {
                     value: function (options) {
-                        Object.assign(this.params, options || {});
+                        options = options || {};
+                        Object.assign(this.params, options);
 
                         // 回调处理
-                        if (typeof options.onShow == 'function') {
-                            this.addEventListener('show', function (event) {
-                                options.onShow.call(this, event);
-                            });
-                        }
-                        if (typeof options.onHide == 'function') {
-                            this.addEventListener('hide', function (event) {
-                                options.onHide.call(this, event);
-                            });
-                        }
-                        if (typeof options.onRemove == 'function') {
-                            this.addEventListener('remove', function (event) {
-                                options.onRemove.call(this, event);
-                            });
-                        }
+                        // 重复设置时先移除之前的回调，避免事件叠加重复执行
+                        ['show', 'hide', 'remove'].forEach((strType) => {
+                            const strCamel = strType[0].toUpperCase() + strType.slice(1);
+                            const funCallback = options['on' + strCamel];
+
+                            if (typeof funCallback != 'function' || funCallback === NOOP) {
+                                return;
+                            }
+
+                            // 元素上记录的回调，重复设置时用于移除
+                            const strProp = 'callback' + strCamel;
+
+                            if (this[strProp]) {
+                                this.removeEventListener(strType, this[strProp]);
+                            }
+
+                            this[strProp] = function (event) {
+                                funCallback.call(this, event);
+                            };
+                            this.addEventListener(strType, this[strProp]);
+                        });
 
                         return this.params;
                     }
@@ -358,6 +380,22 @@ const Dialog = (() => {
                             }
                         });
 
+                        // 原生关闭（ESC、form method="dialog"、外部调用 close 方法等）
+                        // 统一同步 hide 事件，避免只有 hide() 才会有回调
+                        this.addEventListener('close', function () {
+                            // hide() 主动关闭时已经派发过 hide 事件
+                            if (this.isCloseSilent) {
+                                this.isCloseSilent = false;
+                                return;
+                            }
+
+                            this.dispatchEvent(new CustomEvent('hide', {
+                                detail: {
+                                    type: 'ui-dialog'
+                                }
+                            }));
+                        });
+
                         // 关闭弹框按钮
                         const eleClose = objElement.close;
                         if (eleClose) {
@@ -395,66 +433,7 @@ const Dialog = (() => {
                  */
                 alert: {
                     value: function (content, options) {
-                        if (!content) {
-                            return;
-                        }
-
-                        let strContent = content;
-
-                        // alert框的默认参数
-                        const defaults = {
-                            title: '',
-                            // 类型, 'remind', 'success', 'warning', danger', 或者任意 'custom'
-                            type: 'remind',
-                            buttons: [{}]
-                        };
-                        // 最终参数
-                        const objParams = {
-                            ...defaults,
-                            ...options
-                        };
-
-                        if (objParams.type === 'error' || objParams.type === 'fail') {
-                            objParams.type = 'danger';
-                        } else if (objParams.type === 'primary') {
-                            objParams.type = 'remind';
-                        }
-
-                        if (objParams.buttons.length && !objParams.buttons[0].type) {
-                            objParams.buttons[0].type = objParams.type;
-                            // 如果是自定义类型，则使用'primary'作为按钮类型
-                            if (/^remind|success|warning|danger$/.test(objParams.type) === false) {
-                                objParams.buttons[0].type = defaults.type;
-                            }
-                        }
-
-                        let nodes = new DOMParser().parseFromString(strContent, 'text/html').body.childNodes;
-
-                        if (nodes.length == 1) {
-                            // 如果是纯文本
-                            if (nodes[0].nodeType === 3) {
-                                strContent = '<p class="' + CL.add('wrap') + '">' + strContent + '</p>';
-                            }
-                        } else {
-                            strContent = '<div class="' + CL.add('wrap') + '">' + strContent + '</div>';
-                        }
-
-                        // 主体内容更新
-                        strContent = '<div class="' + CL.add(objParams.type) + ' ' + CL.add('alert') + '">' + strContent + '</div>';
-
-                        this.setParams({
-                            width: 'auto',
-                            title: objParams.title,
-                            buttons: objParams.buttons,
-                            content: strContent
-                        });
-
-                        this.type = 'alert';
-
-                        this.open = false;
-                        this.showModal();
-
-                        return this;
+                        return funRemind(this, 'alert', content, options);
                     }
                 },
 
@@ -466,69 +445,7 @@ const Dialog = (() => {
                  */
                 confirm: {
                     value: function (content, options) {
-                        if (!content) {
-                            return;
-                        }
-
-                        let strContent = content;
-
-                        // confirm框的默认参数
-                        const defaults = {
-                            title: '',
-                            type: 'danger',
-                            buttons: [{}, {}]
-                        };
-
-                        // 最终参数
-                        const objParams = {
-                            ...defaults,
-                            ...options
-                        };
-
-                        if (objParams.type === 'error' || objParams.type === 'fail') {
-                            objParams.type = 'danger';
-                        }
-                        if (objParams.type === 'primary') {
-                            objParams.type = 'remind';
-                        }
-
-                        // danger类型的按钮可缺省
-                        if (objParams.buttons.length && !objParams.buttons[0].type) {
-                            objParams.buttons[0].type = objParams.type;
-                            // 如果是自定义类型，则使用'primary'作为按钮类型
-                            if (/^remind|success|warning|danger$/.test(objParams.type) === false) {
-                                objParams.buttons[0].type = defaults.type;
-                            }
-                        }
-
-                        let nodes = new DOMParser().parseFromString(strContent, 'text/html').body.childNodes;
-
-                        if (nodes.length == 1) {
-                            // 如果是纯文本
-                            if (nodes[0].nodeType === 3) {
-                                strContent = '<p class="' + CL.add('wrap') + '">' + strContent + '</p>';
-                            }
-                        } else {
-                            strContent = '<div class="' + CL.add('wrap') + '">' + strContent + '</div>';
-                        }
-
-                        // 主体内容设置
-                        strContent = '<div class="' + CL.add(objParams.type) + ' ' + CL.add('confirm') + '">' + strContent + '</div>';
-
-                        // 参数对外
-                        this.setParams({
-                            width: 'auto',
-                            title: objParams.title,
-                            buttons: objParams.buttons,
-                            content: strContent
-                        });
-
-                        this.type = 'confirm';
-
-                        this.open = false;
-                        this.showModal();
-
-                        return this;
+                        return funRemind(this, 'confirm', content, options);
                     }
                 },
 
@@ -545,7 +462,12 @@ const Dialog = (() => {
                         // 显示loading样式
                         objElement.dialog.classList.add(CL.add('loading'));
 
-                        this.open = false;
+                        // 已打开状态下直接 showModal 会报错，因此先静默关闭
+                        // 不派发 hide 事件，避免"打开前先触发一次关闭"的回调
+                        if (this.open) {
+                            this.isCloseSilent = true;
+                            this.close();
+                        }
                         this.showModal();
 
                         return this;
@@ -566,8 +488,8 @@ const Dialog = (() => {
                             return;
                         }
 
-                        let eleBody = this.element.body;
-                        let eleDialog = this.element.dialog;
+                        const eleBody = this.element.body;
+                        const eleDialog = this.element.dialog;
                         // 去除可能的loading类名
                         eleDialog.classList.remove(CL.add('loading'));
                         // content可以是函数
@@ -576,7 +498,7 @@ const Dialog = (() => {
                         } else if (typeof content == 'string' && /^#?\w+(?:[-_]\w+)*$/i.test(content)) {
                             // 如果是字符串
                             // 如果是选择器，仅支持ID选择器
-                            let eleMatch = document.querySelector(content);
+                            const eleMatch = document.querySelector(content);
                             if (eleMatch) {
                                 if (eleMatch.matches('textarea')) {
                                     content = eleMatch.value;
@@ -588,16 +510,35 @@ const Dialog = (() => {
                             }
                         }
 
+                        // 原生内容弹框，主体元素可能是游离状态
+                        // 此时把原有内容认为是主体内容，纳入到主体元素中
+                        if (!eleDialog.contains(eleBody)) {
+                            [...eleDialog.childNodes].forEach(node => {
+                                // 跳过组件自身创建的元素
+                                if (node === this.element.close || node === this.element.title || node === this.element.footer) {
+                                    return;
+                                }
+                                eleBody.append(node);
+                            });
+                            // 插入位置在底部元素之前，保证按钮始终在最下方
+                            if (this.element.footer && eleDialog.contains(this.element.footer)) {
+                                eleDialog.insertBefore(eleBody, this.element.footer);
+                            } else {
+                                eleDialog.append(eleBody);
+                            }
+                        }
+
                         // 基于内容的数据类型，使用不同的默认的弹框关闭方式
                         this.closeMode = typeof content == 'string' ? 'remove' : 'hide';
 
                         // 是隐藏模式，则eleBody里面的内容保护出来
                         // 主要是使用content语法替换内容时候用到，这段代码一般不会执行到
                         if (this.closeMode == 'hide' && eleBody.innerHTML) {
-                            let eleProtect = document.createElement('div');
+                            const eleProtect = document.createElement('div');
                             eleProtect.setAttribute('hidden', '');
                             // 遍历并转移
-                            eleBody.childNodes.forEach(node => {
+                            // 注意：childNodes 是实时集合，边遍历边移动会漏掉节点
+                            [...eleBody.childNodes].forEach(node => {
                                 eleProtect.appendChild(node);
                             });
                             // 保护到页面中
@@ -610,8 +551,8 @@ const Dialog = (() => {
                         if (this.closeMode == 'remove') {
                             eleBody.innerHTML = content;
                         } else {
-                            let eleContentParent = content.parentElement;
-                            let isParentHidden = eleContentParent && eleContentParent.matches('div[hidden]');
+                            const eleContentParent = content.parentElement;
+                            const isParentHidden = eleContentParent && eleContentParent.matches('div[hidden]');
                             // 弹框中显示
                             eleBody.appendChild(content);
                             // 如果原父级是隐藏div，该div删除
@@ -637,23 +578,17 @@ const Dialog = (() => {
                  */
                 show: {
                     value: function () {
-                        if (!this.open) {
-                            this.classList.add(CL.add('animation'));
-
-                            if (typeof HTMLDialogElement == 'function') {
-                                HTMLDialogElement.prototype.show.call(this);
-                            }
+                        // 已经显示，无需重复处理
+                        if (this.open) {
+                            return this;
                         }
 
-                        
-                        if (!this.zIndex) {
-                            this.zIndex = DialogPolyfill.prototype.zIndex.bind(this);
-                        }
+                        this.classList.add(CL.add('animation'));
+
+                        HTMLDialogElement.prototype.show.call(this);
 
                         // 面板显示
-                        if (this.zIndex) {
-                            this.zIndex();
-                        }
+                        this.zIndex();
 
                         this.dispatchEvent(new CustomEvent('show', {
                             detail: {
@@ -671,6 +606,13 @@ const Dialog = (() => {
                  */
                 hide: {
                     value: function () {
+                        // 已经隐藏，无需重复处理
+                        if (!this.open) {
+                            return this;
+                        }
+
+                        // 标记此次原生 close 事件不需要再次派发 hide
+                        this.isCloseSilent = true;
                         this.close();
 
                         this.dispatchEvent(new CustomEvent('hide', {
@@ -689,9 +631,13 @@ const Dialog = (() => {
                  */
                 remove: {
                     value: function () {
-                        this.open = false;
+                        if (this.open) {
+                            this.hide();
+                        }
 
-                        this.parentElement.removeChild(this);
+                        if (this.isConnected) {
+                            Element.prototype.remove.call(this);
+                        }
 
                         this.dispatchEvent(new CustomEvent('remove', {
                             detail: {
@@ -701,8 +647,48 @@ const Dialog = (() => {
 
                         return this;
                     }
+                },
+
+                /**
+                 * 弹框元素zIndex实时最大化
+                 * :modal 弹框在 top layer 中，天然位于最上层，无需计算
+                 * @returns 当前<dialog>元素
+                 */
+                zIndex: {
+                    value: function () {
+                        if (funIsModal(this)) {
+                            return this;
+                        }
+
+                        // 用来对比的层级，也是最小层级
+                        let numZIndexNew = 19;
+
+                        // 只对<body>子元素进行层级最大化计算处理
+                        [...document.body.children].forEach((eleChild) => {
+                            // 自身以及脚本、样式等元素不参与层级计算
+                            if (this === eleChild || /^(script|style|link|meta|template)$/i.test(eleChild.tagName)) {
+                                return;
+                            }
+
+                            const objStyleChild = window.getComputedStyle(eleChild);
+                            const numZIndexChild = objStyleChild.zIndex * 1;
+
+                            if (numZIndexChild && objStyleChild.display !== 'none') {
+                                numZIndexNew = Math.max(numZIndexChild + 1, numZIndexNew);
+                            }
+                        });
+
+                        // 当前层级
+                        const numZIndexTarget = window.getComputedStyle(this).zIndex * 1;
+
+                        if (numZIndexNew !== numZIndexTarget) {
+                            this.style.zIndex = numZIndexNew;
+                        }
+
+                        return this;
+                    }
                 }
-            });
+            })));
 
             // 重置 removeAttribute、setAttribute 和 toggleAttribute 方法
             // 如果是 open 属性，不允许直接设置
@@ -747,22 +733,36 @@ const Dialog = (() => {
                 },
                 set (target, prop, value) {
                     if (!dialog.element) {
-                        return false;
+                        return true;
                     }
+
+                    // 赋值前的原值，用于判断是否需要重建DOM
+                    const oldValue = target[prop];
                     // 赋值
                     target[prop] = value;
 
                     // 拦截
                     if (prop == 'title' && dialog.element.title) {
                         dialog.element.title.innerHTML = value;
+                        // 原生内容弹框，标题元素可能不在文档中，需要补插入
+                        if (dialog.element.title.innerHTML && !dialog.contains(dialog.element.title)) {
+                            dialog.prepend(dialog.element.title);
+                        }
                     } else if (prop == 'content') {
                         dialog.content = value;
                     } else if (prop == 'buttons') {
-                        dialog.button();
+                        // 按钮数据没有变化则无需重建
+                        if (oldValue !== value) {
+                            dialog.button();
+                            // 原生内容弹框，底部元素可能不在文档中，需要补插入
+                            if (dialog.params.buttons.length && !dialog.contains(dialog.element.footer)) {
+                                dialog.append(dialog.element.footer);
+                            }
+                        }
                     } else if (prop == 'closable' && dialog.element.close) {
                         dialog.element.close.style.display = value ? '' : 'none';
                     } else if (dialog.element.dialog && (prop == 'width' || prop == 'height')) {
-                        let eleDialog = dialog.element.dialog;
+                        const eleDialog = dialog.element.dialog;
                         eleDialog.classList.remove(CL.add('stretch'));
                         // 纯数值认为是px长度
                         if (value !== '' && Number(value) == value) {
@@ -822,7 +822,7 @@ const Dialog = (() => {
 
             // 下面是主体元素的创建
             // 如果默认弹框里面就有文本节点或元素节点
-            let nodesOriginDialog = [...dialog.childNodes].filter(node => node.nodeType == 1 || node.nodeType == 3);
+            const nodesOriginDialog = [...dialog.childNodes].filter(node => node.nodeType == 1 || node.nodeType == 3);
 
             // 则不参与任何组装
             if (!nodesOriginDialog.length) {
@@ -859,7 +859,10 @@ const Dialog = (() => {
             } 
 
             // 默认模式是关闭
-            dialog.closeMode = 'hide';
+            // 如果 content 设置时已经确定了关闭方式（例如字符串内容对应移除），则不覆盖
+            if (!dialog.closeMode) {
+                dialog.closeMode = 'hide';
+            }
             // 事件
             dialog.events();
         }
@@ -879,22 +882,32 @@ const Dialog = (() => {
 
     // 弹框观察并注册
     const funDialogInitAndWatching = function () {
-        const elesDialog = document.querySelectorAll('dialog');
-        elesDialog.forEach(item => {
+        document.querySelectorAll('dialog').forEach(item => {
             funDialogRegist(item);
         });
-        // 观察Dialog元素载入页面
-        var observerTips = new MutationObserver(function (mutationsList) {
-            // 此时不检测DOM变化
+
+        // 观察<dialog>元素载入页面
+        const observerTips = new MutationObserver(function (mutationsList) {
             mutationsList.forEach(function (mutation) {
                 mutation.addedNodes.forEach(function (eleAdd) {
-                    if (eleAdd.matches && eleAdd.matches('dialog')) {
-                        funDialogRegist(eleAdd);
-                    } else if (eleAdd.querySelector) {
-                        eleAdd.querySelectorAll('dialog').forEach(item => {
-                            funDialogRegist(item);
-                        });
+                    // 只有元素节点才可能包含<dialog>
+                    if (eleAdd.nodeType !== 1) {
+                        return;
                     }
+
+                    if (eleAdd.matches('dialog')) {
+                        funDialogRegist(eleAdd);
+                        return;
+                    }
+
+                    // 脚本、样式等元素不可能包含<dialog>，无需查询
+                    if (/^(script|style|link|meta|template)$/i.test(eleAdd.tagName)) {
+                        return;
+                    }
+
+                    eleAdd.querySelectorAll('dialog').forEach(item => {
+                        funDialogRegist(item);
+                    });
                 });
             });
         });
@@ -905,7 +918,7 @@ const Dialog = (() => {
         });
     };
 
-    // 如果浏览器不支持<dialog>，则对出现在页面上的<dialog>元素进行注册
+    // 注册页面中已有的<dialog>元素，并监听后续动态插入的<dialog>
     if (document.readyState != 'loading') {
         funDialogInitAndWatching();
     } else {

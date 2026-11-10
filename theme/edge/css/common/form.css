@@ -2415,13 +2415,13 @@ h6.ui-select-datalist-li,
     }
     [is="ui-select"]::picker(select) {
         opacity: 0;
-        transition: .2s allow-discrete;
+        transition: opacity .2s allow-discrete;
     }
-    [is="ui-select"]::picker(select):popover-open {
+    [is="ui-select"]:open::picker(select) {
         opacity: 1;
     }
     @starting-style {
-        [is="ui-select"]::picker(select):popover-open {
+        [is="ui-select"]:open::picker(select) {
           opacity: 0;
         }
     }
