@@ -154,7 +154,7 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
             '8-6': 'left',
             '1-2': 'left span-bottom',
             '7-5': 'bottom',
-            '3-2': 'right span-top'
+            '3-2': 'bottom span-left'
         };
 
         eleTarget.style.positionArea = mapInsetArea[objParams.position] || mapInsetArea[arrLegalPosition[0]];
@@ -549,13 +549,13 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
     if (isEdgeAdjust) {
         // 水平方向的微调
         if (strDirection == 'top') {
-            numTargetTop = numTargetTop - arrSafeArea[2];
+            numTargetTop = numTargetTop - arrSafeArea[0];
         } else if (strDirection == 'bottom') {
-            numTargetTop = numTargetTop + arrSafeArea[0];
+            numTargetTop = numTargetTop + arrSafeArea[2];
         } else if (strDirection == 'left') {
-            numTargetLeft = numTargetLeft - arrSafeArea[1];
+            numTargetLeft = numTargetLeft - arrSafeArea[3];
         } else {
-            numTargetLeft = numTargetLeft + arrSafeArea[3];
+            numTargetLeft = numTargetLeft + arrSafeArea[1];
         }
     }
 
@@ -601,9 +601,10 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
 
 [NodeList.prototype, HTMLCollection.prototype].forEach(prop => {
     prop.follow = function () {
+        const argsFollow = arguments;
         [...this].forEach(node => {
             if (node.nodeType === 1) {
-                node.follow.apply(node, this.arguments);
+                node.follow.apply(node, argsFollow);
             }
         });
     };

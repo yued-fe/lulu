@@ -61,6 +61,8 @@ class LightTip extends HTMLElement {
         this.addEventListener('click', () => {
             // 移除元素
             this[this.closeMode]();
+            // 重新计算剩余提示的堆叠位置，避免留下空隙
+            this.position();
         });
 
         // 全局事件
@@ -97,12 +99,13 @@ class LightTip extends HTMLElement {
             } else {
                 this.classList.remove('ESC');
             }
-            this.tabIndex();
+            this.tabIndexFocusManage();
 
             this.isTimeHide = null;
         }
     }
 
+    // 新的元素层级总是最高
     zIndex () {
         // 只对<body>子元素进行层级最大化计算处理，这里lighttip默认的z-index值是19
         var numZIndexNew = 19;
@@ -139,9 +142,9 @@ class LightTip extends HTMLElement {
             ele.style.setProperty('--ui-sort-index', objMatchText[strText]);
         });
     }
-
-    // 新的元素层级总是最高
-    tabIndex () {
+    
+    // 焦点管理
+    tabIndexFocusManage () {
         var eleContainer = this;
         var eleLastActive = LightTip.lastActiveElement;
         if (this.open == true) {
@@ -234,9 +237,9 @@ class LightTip extends HTMLElement {
         this.innerHTML = text;
         // 提高无障碍
         if (type == 'success') {
-            this.setAttribute('aria-lable', '操作成功');
+            this.setAttribute('aria-label', '操作成功');
         } else if (type == 'error') {
-            this.setAttribute('aria-lable', '操作失败');
+            this.setAttribute('aria-label', '操作失败');
         }
 
         // append内存中创建的ui-lighttip元素

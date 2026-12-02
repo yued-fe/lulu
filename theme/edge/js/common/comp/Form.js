@@ -28,10 +28,22 @@ class Form extends HTMLFormElement {
         // 回调方法们
         this.callback = this.callback || {};
 
+        const eleForm = this;
+
+        // 验证参数，取值等同于Validate options中的validate
+        // 这里使用存取器实现，支持实例化后再赋值
+        let dataValidate = this.params.validate || null;
+
         Object.defineProperty(this.params, 'validate', {
+            configurable: true,
+            get () {
+                return dataValidate;
+            },
             set (value) {
-                if (this.validate) {
-                    this.validate.setCustomValidity(value);
+                dataValidate = value;
+                // 验证实例已经创建，则直接更新自定义验证
+                if (eleForm.validate) {
+                    eleForm.validate.setCustomValidity(value);
                 }
             }
         });
@@ -110,23 +122,40 @@ class Form extends HTMLFormElement {
             });
         }
 
-        // 请求类型不同，数据地址也不一样
-        let strSearchParams = new URLSearchParams(objFormData).toString();
-
-        if (strMethod.toLowerCase() == 'get') {
-            if (strUrl.split('?').length > 1) {
-                strUrl = strUrl + '&' + strSearchParams;
-            } else {
-                strUrl = strUrl + '?' + strSearchParams;
-            }
-        }
-
         // 4. 请求走起来
         let xhr = new XMLHttpRequest();
+        // 先open，这样beforeSend回调中才可以设置请求头
         xhr.open(strMethod, strUrl);
+
+        // 记录beforeSend中设置的请求头，用于GET请求重新open后的还原
+        const arrRequestHeaders = [];
+        const funSetRequestHeader = xhr.setRequestHeader;
+
+        xhr.setRequestHeader = function (key, value) {
+            arrRequestHeaders.push([key, value]);
+            return funSetRequestHeader.call(this, key, value);
+        };
 
         if (optionCallback.beforeSend) {
             optionCallback.beforeSend.call(this, xhr, objFormData);
+        }
+
+        // 恢复原生的请求头设置方法
+        delete xhr.setRequestHeader;
+
+        // 注意：请求数据的序列化必须放在beforeSend之后，
+        // 这样回调中追加的数据才可以被提交
+        const strSearchParams = new URLSearchParams(objFormData).toString();
+
+        // 请求类型不同，数据地址也不一样
+        if (strMethod.toLowerCase() == 'get' && strSearchParams) {
+            // GET的数据是拼在请求地址上的，需要按照beforeSend处理后的数据重新open
+            xhr.open(strMethod, strUrl + (strUrl.split('?').length > 1 ? '&' : '?') + strSearchParams);
+
+            // 重新open会清空请求头，这里还原beforeSend中的设置
+            arrRequestHeaders.forEach(function (arrHeader) {
+                funSetRequestHeader.call(xhr, arrHeader[0], arrHeader[1]);
+            });
         }
 
         // 请求结束
@@ -190,30 +219,50 @@ class Form extends HTMLFormElement {
         };
 
         // 请求错误
-        xhr.onerror = () => {
+        xhr.onerror = (event) => {
             new LightTip('网络异常，刚才的操作没有成功，您可以稍后重试。', 'error');
             // 回调
             if (optionCallback.error) {
-                optionCallback.error.apply(this, arguments);
+                optionCallback.error.call(this, event);
             }
             // 触发出错自定义事件
             this.dispatchEvent(new CustomEvent('error', {
                 detail: {
-                    code: -1,
-                    msg: '网络异常'
+                    data: {
+                        code: -1,
+                        msg: '网络异常'
+                    }
+                }
+            }));
+        };
+
+        // 请求超时，不会触发error事件，需要单独处理
+        xhr.ontimeout = (event) => {
+            new LightTip('请求超时，请稍后重试。', 'error');
+            // 回调
+            if (optionCallback.error) {
+                optionCallback.error.call(this, event);
+            }
+            // 触发出错自定义事件
+            this.dispatchEvent(new CustomEvent('error', {
+                detail: {
+                    data: {
+                        code: -1,
+                        msg: '请求超时'
+                    }
                 }
             }));
         };
 
         // 请求结束，无论成功还是失败
-        xhr.onloadend = () => {
+        xhr.onloadend = (event) => {
             // 菊花关闭
             eleButton.loading = false;
             // 表单恢复提交
             eleSubmit.removeAttribute('disabled');
             // 回调
             if (optionCallback.complete) {
-                optionCallback.complete.apply(this, arguments);
+                optionCallback.complete.call(this, event);
             }
 
             // 支持绑定complete事件
@@ -222,12 +271,25 @@ class Form extends HTMLFormElement {
 
         if (strEnctype && strEnctype.toLowerCase() === 'application/x-www-form-urlencoded') {
             xhr.send(strSearchParams);
-        } else if (strEnctype == 'application/json') {
+        } else if (strEnctype && strEnctype.toLowerCase() == 'application/json') {
             xhr.setRequestHeader('Content-Type', strEnctype);
+
             const objSend = {};
-            objFormData.forEach(function(value, key){
-                objSend[key] = value;
+            objFormData.forEach(function (value, key) {
+                // JSON无法携带文件数据，直接忽略
+                if (typeof File == 'function' && value instanceof File) {
+                    return;
+                }
+                // 同名多值（例如复选框组）需要使用数组保存
+                if (typeof objSend[key] == 'undefined') {
+                    objSend[key] = value;
+                } else if (Array.isArray(objSend[key])) {
+                    objSend[key].push(value);
+                } else {
+                    objSend[key] = [objSend[key], value];
+                }
             });
+
             xhr.send(JSON.stringify(objSend));
         } else {
             xhr.send(objFormData);
@@ -235,14 +297,19 @@ class Form extends HTMLFormElement {
     }
 
     connectedCallback () {
+        // 自定义验证参数，等同于Validate options中的validate
+        const options = {
+            validate: this.params.validate || []
+        };
+
         // 绑定表单验证
         this.validate = new Validate(this, () => {
             let funAvoidSend = this.params.avoidSend || this.callback.avoidSend;
-            // 验证成功之后
-            if (!funAvoidSend || !funAvoidSend(this)) {
+            // 验证成功之后，上下文this为当前表单元素
+            if (!funAvoidSend || !funAvoidSend.call(this, this)) {
                 this.ajax();
             }
-        }, this.params.validate || {});
+        }, options);
 
         // 全局事件
         this.dispatchEvent(new CustomEvent('connected', {

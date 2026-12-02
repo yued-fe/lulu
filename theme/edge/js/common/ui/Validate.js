@@ -705,10 +705,10 @@ const Validate = (() => {
                     if (strType.includes('datetime')) {
                         strValue = strValue.replace('T', ' ');
                         if (strAttrMin) {
-                            strAttrMin.replaceAll('/', '-').replace('T', ' ');
+                            strAttrMin = strAttrMin.replaceAll('/', '-').replace('T', ' ');
                         }
                         if (strAttrMax) {
-                            strAttrMax.replaceAll('/', '-').replace('T', ' ');
+                            strAttrMax = strAttrMax.replaceAll('/', '-').replace('T', ' ');
                         }
                     }
 
@@ -728,14 +728,22 @@ const Validate = (() => {
                     }
                     // hour, minute, time类型的范围
                     if ((strType == 'hour' || strType == 'minute' || strType == 'time') && strAttrMin && strAttrStep) {
-                        const minuteValue = strValue.split(':')[1];
-                        const minuteMin = strAttrMin.split(':')[1];
+                        const arrValue = strValue.split(':');
+                        const arrMin = strAttrMin.split(':');
 
-                        if (strType == 'hour' && (minuteValue != minuteMin || (strValue.split(':')[0] - strAttrMin.split(':')[0]) % strAttrStep != 0)) {
-                            // 小时，则是分钟要一致，小时数正好step
-                            objValidateState.stepMismatch = true;
-                        } else if ((minuteValue - minuteMin) % strAttrStep !== 0) {
-                            objValidateState.stepMismatch = true;
+                        if (strType == 'hour') {
+                            // 小时类型，分钟必须与min一致，小时差正好是step的整数倍
+                            if (arrValue[1] != arrMin[1] || (arrValue[0] - arrMin[0]) % strAttrStep != 0) {
+                                objValidateState.stepMismatch = true;
+                            }
+                        } else {
+                            // minute, time类型，换算成总分钟数再比较，避免跨小时的差值被漏算
+                            const numTotalValue = arrValue[0] * 60 + Number(arrValue[1] || 0);
+                            const numTotalMin = arrMin[0] * 60 + Number(arrMin[1] || 0);
+
+                            if ((numTotalValue - numTotalMin) % strAttrStep !== 0) {
+                                objValidateState.stepMismatch = true;
+                            }
                         }
                     }
                 } else {

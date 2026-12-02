@@ -203,7 +203,7 @@ class Tab extends HTMLElement {
         return this.hasAttribute('history') || Tab.defaults.history;
     }
     set history (value) {
-        this.toggleAttribute('history', value);
+        this.toggleAttribute('history', value && value !== 'false');
     }
     get autoplay () {
         let strAttrAutoplay = this.getAttribute('autoplay');
@@ -330,35 +330,46 @@ class Tab extends HTMLElement {
 
     // 初始化tab事件
     events () {
+        // 避免重复初始化导致监听器重复绑定
+        if (this.boundHandlers) {
+            return;
+        }
+        this.boundHandlers = [];
+
+        const addEvent = (ele, type, handler) => {
+            ele.addEventListener(type, handler, false);
+            this.boundHandlers.push({ ele, type, handler });
+        };
+
         // hover事件的键盘访问支持
         if (this.eventType == 'mouseover' || this.eventType == 'mouseenter') {
             // 增加延时判断，避免误经过产生的不好体验
-            this.element.trigger.addEventListener(this.eventType, () => {
-                Tab.hoverTimer = setTimeout(() => {
+            addEvent(this.element.trigger, this.eventType, () => {
+                this.hoverTimer = setTimeout(() => {
                     this.switch();
                 }, 150);
-            }, false);
+            });
             // 如果快速移出，则不执行切换
-            this.element.trigger.addEventListener(this.eventType.replace('over', 'out').replace('enter', 'leave'), () => {
-                clearTimeout(Tab.hoverTimer);
+            addEvent(this.element.trigger, this.eventType.replace('over', 'out').replace('enter', 'leave'), () => {
+                clearTimeout(this.hoverTimer);
             });
         }
 
         // 无论什么事件类型，都需要click事件兜底
-        this.element.trigger.addEventListener('click', (event) => {
+        addEvent(this.element.trigger, 'click', (event) => {
             if (/^(:?javas|#)/.test(event.target.getAttribute('href'))) {
                 event.preventDefault();
             }
             this.switch();
-        }, false);
+        });
 
         // 如果定时播放，鼠标经过暂停
         if (this.autoplay && this.name) {
             [this.element.trigger, this.element.target].forEach((ele) => {
-                ele.addEventListener('mouseenter', () => {
+                addEvent(ele, 'mouseenter', () => {
                     clearTimeout(this.timer);
                 });
-                ele.addEventListener('mouseleave', () => {
+                addEvent(ele, 'mouseleave', () => {
                     this.autoSwitch();
                 });
             });
@@ -368,6 +379,19 @@ class Tab extends HTMLElement {
             if (eleFirstOpenTab) {
                 eleFirstOpenTab.autoSwitch();
             }
+        }
+    }
+
+    // ui-tab元素从页面移除的时候
+    disconnectedCallback () {
+        clearTimeout(this.timer);
+        clearTimeout(this.hoverTimer);
+
+        if (this.boundHandlers) {
+            this.boundHandlers.forEach(({ ele, type, handler }) => {
+                ele.removeEventListener(type, handler, false);
+            });
+            this.boundHandlers = null;
         }
     }
 

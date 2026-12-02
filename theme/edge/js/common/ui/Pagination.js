@@ -428,7 +428,8 @@ class Pagination extends HTMLElement {
         this.render(this.per, this.total);
         this.page.addEventListener('click', (ev) => {
             const item = ev.target.closest('.ui-page');
-            if (item) {
+            // 省略号元素无 data-current，且 disabled 对 <a> 无效，这里需要显式过滤
+            if (item && !item.disabled && item.dataset.current !== undefined) {
                 this.nativeClick = true;
                 this.current = Number(item.dataset.current);
             }

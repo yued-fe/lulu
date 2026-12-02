@@ -74,60 +74,72 @@ const Table = (function () {
             this.element = this.element || {};
 
             // 内置的固定参数
-            this.params.parse = (data) => {
-                // 如果有模板，按照模板和内置的ES6模板字符串语法进行渲染
-                if (this.params.template) {
-                    return this.params.template.interpolate(data);
-                }
+            // 如果页面中已经设置了自定义的解析方法，则保留
+            if (typeof this.params.parse != 'function') {
+                this.params.parse = (data) => {
+                    // 如果有模板，按照模板和内置的ES6模板字符串语法进行渲染
+                    if (this.params.template) {
+                        return this.params.template.interpolate(data);
+                    }
 
-                return '';
-            };
+                    return '';
+                };
+            }
 
             // 其他参数的设置
-            this.params.ajax = {};
-            this.params.form = {};
-            this.params.list = [15, 30, 50];
-            this.params.page = {
+            // 已经存在的参数需要保留，避免元素升级时候被默认值重置
+            this.params.ajax = Object.assign({}, this.params.ajax);
+            this.params.form = Object.assign({}, this.params.form);
+            this.params.list = this.params.list || [15, 30, 50];
+            this.params.page = Object.assign({
                 // 总数据量
                 total: 0,
                 // 每页显示数目
                 per: 15,
                 // 当前的页数
-                current: 1,
+                current: 1
+            }, this.params.page);
 
-                // 与后台交互时候UI分页需要的参数和后台分页参数对应关系
-                // 下面注释的是起点个人中心的接口对应关系
-                // 其中key表示后台分页数据在那个接口名称下，例如，下面注释内容表示的JSON数据结构是：
-                // {
-                //     "code": 0,
-                //     "data": {
-                //         "pageInfo": {
-                //             "pageIndex": 1,
-                //             "pageSize": 20,
-                //             "pageMax": 6,
-                //             "totalCount": 113
-                //          }
-                //     }
-                // }
-                // keyMap: {
-                //     key: 'pageInfo',
-                //     total: 'totalCount',
-                //     per: 'pageSize',
-                //     current: 'pageIndex'
-                // }
-                // 下面这里未注释的是默认设定
-                keyMap: Table.defaultKeyMap
-            };
+            // 与后台交互时候UI分页需要的参数和后台分页参数对应关系
+            // 下面注释的是起点个人中心的接口对应关系
+            // 其中key表示后台分页数据在那个接口名称下，例如，下面注释内容表示的JSON数据结构是：
+            // {
+            //     "code": 0,
+            //     "data": {
+            //         "pageInfo": {
+            //             "pageIndex": 1,
+            //             "pageSize": 20,
+            //             "pageMax": 6,
+            //             "totalCount": 113
+            //          }
+            //     }
+            // }
+            // keyMap: {
+            //     key: 'pageInfo',
+            //     total: 'totalCount',
+            //     per: 'pageSize',
+            //     current: 'pageIndex'
+            // }
+            // 下面这里未注释的是默认设定
+            this.params.page.keyMap = Object.assign({}, Table.defaultKeyMap, this.params.page.keyMap || {});
         }
 
         setParams (options) {
-            options = options || {};
+            options = Object.assign({}, options || {});
+
+            // page, ajax, form是嵌套对象，这里做一层合并，
+            // 避免整体替换导致已经设置的其他参数丢失
+            ['page', 'ajax', 'form'].forEach(key => {
+                if (options[key]) {
+                    options[key] = Object.assign({}, this.params[key], options[key]);
+                }
+            });
 
             // 分页数据中的keyMap也是一个可选参数对象
             // 为了支持嵌套合并，这里提前处理下
             let objPageOption = options.page;
             if (objPageOption) {
-                objPageOption.keyMap = Object.assign({}, this.params.page.keyMap || Table.defaultKeyMap, objPageOption.keyMap || {});
+                objPageOption.keyMap = Object.assign({}, Table.defaultKeyMap, this.params.page.keyMap || {}, objPageOption.keyMap || {});
             }
 
             this.params = Object.assign(this.params, options);
@@ -140,13 +152,30 @@ const Table = (function () {
          * @return {[type]} [description]
          */
         events () {
+            // 避免重复初始化导致监听器重复绑定
+            if (this.isEventsBound) {
+                return;
+            }
+
+            this.boundHandlers = [];
+
+            // 事件绑定，同时记录，方便元素移除的时候清理
+            const addEvent = (ele, type, handler) => {
+                ele.addEventListener(type, handler, false);
+                this.boundHandlers.push({
+                    ele,
+                    type,
+                    handler
+                });
+            };
+
             // 实例暴露的参数
             let objParams = this.params;
             let objElement = this.element;
 
             // 一些事件
             // 单复选框选中效果
-            this.addEventListener('click', function (event) {
+            addEvent(this, 'click', function (event) {
                 let eleCheckbox = event.target;
 
                 if (!eleCheckbox || eleCheckbox.type != 'checkbox') {
@@ -220,7 +249,7 @@ const Table = (function () {
             });
 
             // 点击列表，只有不是a元素或者是复选框本身，选中当前复选框
-            this.addEventListener('click', function (event) {
+            addEvent(this, 'click', function (event) {
                 let eleTarget = event.target;
                 let eleCheckbox = null;
 
@@ -235,7 +264,14 @@ const Table = (function () {
             // 分页选择的事件处理
             let elePagination = this.element.pagination;
             if (elePagination) {
-                elePagination.addEventListener('change', event => {
+                addEvent(elePagination, 'change', event => {
+                    // 请求尚未结束，忽略此次分页变化，并还原分页的页码显示
+                    if (this.getAttribute('aria-busy') == 'true') {
+                        this.page();
+
+                        return;
+                    }
+
                     let numCurrent = event.detail.current;
                     // 更新分页
                     objParams.page.current = numCurrent;
@@ -254,7 +290,9 @@ const Table = (function () {
             let elePer = objElement.drop;
 
             // 触发分页数量的下拉元素
-            if (elePer && elePer.list) {
+            // 下拉列表只需要初始化一次，避免元素重新插入后重复绑定
+            if (elePer && elePer.list && !this.isDropBound) {
+                this.isDropBound = true;
                 if (strStoreId && localStorage[strStoreId]) {
                     numCurrentPer = localStorage[strStoreId];
                     objParams.page.per = Number(numCurrentPer);
@@ -306,6 +344,8 @@ const Table = (function () {
                     }
                 });
             }
+
+            this.isEventsBound = true;
         }
 
         /**
@@ -324,6 +364,10 @@ const Table = (function () {
             if (this.getAttribute('aria-busy') == 'true') {
                 return this;
             }
+
+            // 标记忙碌状态，整个请求周期内有效，
+            // 避免滚动缓动期间重复发起请求
+            this.setAttribute('aria-busy', 'true');
 
             // 列表容器元素
             let eleContainer = this.parentElement;
@@ -348,7 +392,12 @@ const Table = (function () {
                     objAjaxForm.url = strAttrAction;
                 }
                 eleForm.querySelectorAll('input[name]:enabled, select[name]:enabled, textarea[name]:enabled').forEach(ele => {
-                    if (/^(?:submit|image|file)$/.test(ele.type)) {
+                    // 按钮和文件元素不参与参数收集
+                    if (/^(?:submit|image|file|button|reset)$/.test(ele.type)) {
+                        return;
+                    }
+                    // 未选中的复选框和单选框是没有值的
+                    if (/^(?:checkbox|radio)$/.test(ele.type) && ele.checked == false) {
                         return;
                     }
                     objAjaxForm.data[ele.name] = ele.value;
@@ -359,6 +408,9 @@ const Table = (function () {
 
             // ajax地址是必需项
             if (!objAjax.url) {
+                // 状态还原
+                this.removeAttribute('aria-busy');
+
                 if (this.element.pagination) {
                     this.element.pagination.loading = false;
                 }
@@ -388,20 +440,17 @@ const Table = (function () {
 
             // 发送给后台的分页数据的键值对
             let dataPage = {};
-            let objKeyMap = objParams.page.keyMap;
+            // 分页字段映射关系，容错处理，避免params.page被整体替换后出错
+            let objKeyMap = Object.assign({}, Table.defaultKeyMap, objParams.page.keyMap || {});
 
-            if (objKeyMap) {
-                dataPage[objKeyMap['current']] = objParams.page.current;
-                dataPage[objKeyMap['per']] = objParams.page.per;
-            }
+            dataPage[objKeyMap['current']] = objParams.page.current;
+            dataPage[objKeyMap['per']] = objParams.page.per;
 
             // current和per数据的更新
             let objDataSend = Object.assign({}, dataPage, dataForm, dataOptions, data);
 
-            if (objKeyMap) {
-                objParams.page.current = objDataSend[objKeyMap['current']];
-                objParams.page.per = objDataSend[objKeyMap['per']];
-            }
+            objParams.page.current = objDataSend[objKeyMap['current']];
+            objParams.page.per = objDataSend[objKeyMap['per']];
 
             // 2. url get请求地址合并
             let objAjaxParams = new URLSearchParams(objDataSend);
@@ -441,6 +490,7 @@ const Table = (function () {
             const funComplete = () => {
                 // 请求结束标志量
                 this.removeAttribute('aria-busy');
+                this.xhr = null;
                 // 去除中间的大loading
                 if (objElement.loading) {
                     objElement.loading.style.display = 'none';
@@ -461,6 +511,10 @@ const Table = (function () {
             // 执行Ajax请求的方法
             const funAjax = () => {
                 const xhr = new XMLHttpRequest();
+
+                // 记录请求对象，元素移除的时候可以终止请求
+                this.xhr = xhr;
+
                 // 建立连接
                 xhr.open('GET', strUrlAjax);
                 // 发送header信息
@@ -490,10 +544,19 @@ const Table = (function () {
                         return;
                     }
 
-                    let strHtml = objParams.parse(json);
+                    // 渲染列表内容，模板或者解析方法异常时候需要有提示
+                    let strHtml = '';
+
+                    try {
+                        strHtml = objParams.parse(json) || '';
+                    } catch (event) {
+                        funError('数据渲染出错，请稍后重试');
+
+                        return;
+                    }
 
                     // 如果解析后无数据，显示空提示信息
-                    eleTbody.innerHTML = strHtml || '';
+                    eleTbody.innerHTML = strHtml;
 
                     let eleEmpty = objElement.empty;
 
@@ -511,14 +574,16 @@ const Table = (function () {
 
                     // 获得后端返回的分页总数
                     let jsonKey = objKeyMap.key;
+                    // 分页数据，容错处理，避免后端返回数据不完整时候报错
+                    let objJsonData = json.data || {};
                     // 总数目
                     let numTotal;
 
                     if (jsonKey) {
-                        numTotal = json.data[jsonKey][objKeyMap['total']];
-                    } else {
-                        numTotal = json.data[objKeyMap['total']];
+                        objJsonData = objJsonData[jsonKey] || {};
                     }
+
+                    numTotal = objJsonData[objKeyMap['total']];
 
                     // 修改总数值并显示
                     if (numTotal || numTotal == 0) {
@@ -546,9 +611,6 @@ const Table = (function () {
                 };
 
                 xhr.send();
-
-                // 标记输入框忙碌状态
-                this.setAttribute('aria-busy', 'true');
             };
 
             // 滚动到表格上边缘
@@ -608,7 +670,7 @@ const Table = (function () {
                 numScrollTop = objBound.top + numScrollTop;
                 Table.scrollTopTo(numScrollTop, funAjax);
             } else if (!this.isFirstAjax && objBound.top > window.innerHeight) {
-                numScrollTop = numScrollTop - objBound.top;
+                numScrollTop = numScrollTop + objBound.top;
                 Table.scrollTopTo(numScrollTop, funAjax);
             } else {
                 funAjax();
@@ -636,10 +698,12 @@ const Table = (function () {
             }
 
             // 分页数据的设置
+            // total为0是有效数据，需要严格判空
+            // per需要在current之前赋值，因为页码的合法范围依赖每页的数目
             const objParamPage = {
-                total: total || objPage.total,
-                current: objPage.current,
+                total: typeof total == 'undefined' || total === null ? objPage.total : total,
                 per: objPage.per,
+                current: objPage.current,
                 mode: objPage.mode || 'long'
             };
 
@@ -677,6 +741,11 @@ const Table = (function () {
 
         // 元素进入页面时候的生命周期函数执行
         connectedCallback () {
+            // 避免重复初始化
+            if (this.isConnectedCallback) {
+                return;
+            }
+
             // 获得数据
             let eleTbody = this.querySelector('tbody');
             if (!eleTbody) {
@@ -734,7 +803,7 @@ const Table = (function () {
             }
 
             // 为了动态呈现的列表可以先设置参数，后执行，这里延后
-            setTimeout(() => {
+            this.timerConnect = setTimeout(() => {
                 // 事件绑定和处理
                 this.events();
 
@@ -760,13 +829,55 @@ const Table = (function () {
 
             this.dispatchEvent(new CustomEvent('DOMContentLoaded'));
         }
+
+        // 元素从页面移除的时候
+        disconnectedCallback () {
+            // 终止未完成的请求
+            if (this.xhr) {
+                this.xhr.abort();
+                this.xhr = null;
+
+                this.removeAttribute('aria-busy');
+            }
+
+            // 清除延迟的初始化
+            clearTimeout(this.timerConnect);
+
+            // 移除已经绑定的事件，重新插入页面后还会再次绑定
+            if (this.boundHandlers) {
+                this.boundHandlers.forEach(({ ele, type, handler }) => {
+                    ele.removeEventListener(type, handler, false);
+                });
+
+                this.boundHandlers = null;
+            }
+
+            this.isEventsBound = false;
+            this.isConnectedCallback = false;
+        }
     }
 
     if (!('').interpolate) {
         // 字符串转模板字符串 https://www.zhangxinxu.com/wordpress/2020/10/es6-html-template-literal/
         String.prototype.interpolate = function (params) {
-            const names = Object.keys(params);
-            const vals = Object.values(params);
+            params = params || {};
+
+            // 只有合法的JavaScript标识符才能作为函数的参数名
+            const regIdentifier = /^[A-Za-z_$\u00A0-\uFFFF][\w$\u00A0-\uFFFF]*$/;
+            // 下面这些是JavaScript的保留字，也不能作为参数名
+            const arrReserved = ['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'await'];
+
+            const names = [];
+            const vals = [];
+
+            Object.keys(params).forEach(name => {
+                // 不合法的键名直接忽略，避免整个模板编译报错
+                if (regIdentifier.test(name) && arrReserved.includes(name) == false) {
+                    names.push(name);
+                    vals.push(params[name]);
+                }
+            });
+
             return new Function(...names, `return \`${(function (str) {
                 return str.replace(/&(lt|gt|amp|quot);/ig, function (all, t) {
                     return ({

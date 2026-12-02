@@ -6,6 +6,7 @@
  * @edit:    17-06-19
  * @edit:    20-06-09 edit by y2x
  * @edit:    20-11-03 by zxx
+ * @edit:    26-12-02 by zxx fix blur/click this bug
  */
 import './Follow.js';
 
@@ -110,6 +111,7 @@ class Tips extends HTMLElement {
         if (!eleTrigger.getAttribute('aria-label')) {
             // 创建随机id, aria需要
             const strRandomId = 'lulu_' + (Math.random() + '').replace('0.', '');
+            eleTips.id = strRandomId;
             eleTrigger.setAttribute('aria-labelledby', strRandomId);
         }
 
@@ -224,6 +226,12 @@ class Tips extends HTMLElement {
                 this.hide();
             }
         };
+        this.handleBlur = () => {
+            this.hide();
+        };
+        this.handleClick = () => {
+            this.show();
+        };
 
         // 事件走起
         if (this.eventType === 'hover') {
@@ -236,9 +244,9 @@ class Tips extends HTMLElement {
             // 但是需要是键盘访问触发的focus
             eleTrigger.addEventListener('focus', this.handleFocus);
             // 元素失焦
-            eleTrigger.addEventListener('blur', this.hide);
+            eleTrigger.addEventListener('blur', this.handleBlur);
         } else if (this.eventType === 'click') {
-            eleTrigger.addEventListener('click', this.show);
+            eleTrigger.addEventListener('click', this.handleClick);
             // 关闭
             document.addEventListener('mouseup', this.handleMouseUp);
         } else {

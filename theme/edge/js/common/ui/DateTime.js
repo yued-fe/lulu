@@ -4,7 +4,14 @@
  * @version
  * @created: 15-07-03
  * @edited:   19-11-12
- * @edited:    20-07-27 edit by wanghao
+ * @edited:   20-07-27 edit by wanghao
+ * @edited:   26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. dateToWeek()年份改用ISO校正后的年份，修复跨年时年份与周数错配。
+ * 2. month-range切换年份时月份补-1，修复1-based被当0-based导致的月份偏移。
+ * 3. toTime()空值统一补'00'占位，修复filter过滤空串导致的数组错位。
+ * 4. week-range/month-range"下一年"边界由<改为<=，与"上一年"对称。
+ * 5. minMaxConvert()中9999~10000000区间按type消歧义：时间类型当时间戳，日期类型当年份。
  */
 
 import './Follow.js';
@@ -31,16 +38,14 @@ const DateTime = (() => {
 
     // 日期转第xxxx-xx周的方法
     function dateToWeek(date) {
-        // 将输入的日期字符串转换为 Date 对象
-        const inputDate = typeof date == 'string' ? new Date(date) : date;
-        // 获取年份
-        const year = inputDate.getFullYear();
         // 计算 ISO 周数
         const d = new Date(date);
         d.setHours(0, 0, 0, 0);
         d.setDate(d.getDate() + 4 - (d.getDay() || 7));
         const yearStart = new Date(d.getFullYear(), 0, 1);
         const weekNo = Math.ceil(((d - yearStart) / 8.64e7 + 1) / 7);
+        // 年份需要使用ISO校正后的年份，否则跨年边界（如2023-01-01）会与周数不匹配
+        const year = d.getFullYear();
         // 补全周数为两位数
         const paddedWeek = String(weekNo).padStart(2, '0');
         return `${year}-${paddedWeek}W`;
@@ -90,13 +95,13 @@ const DateTime = (() => {
 
     String.prototype.toTime = function () {
         let arrTime = this.trim().split(':').map((hm, index) => {
+            // 负数字符串已被下面的\D正则匹配到"-"而拦截，此分支实际不可达
+            // 空字符串会被filter过滤掉导致后续数组错位，因此改为统一补'00'
             if (!hm || /\D/.test(hm))  {
-                return '';
+                return '00';
             }
 
-            if (hm < 0) {
-                return '00';
-            } else if (index === 0) {
+            if (index === 0) {
                 if (hm > 23) {
                     hm = '23';
                 }
@@ -154,6 +159,11 @@ const DateTime = (() => {
         }
 
         minMaxConvert (value) {
+            // 输入框类型，提前到数值分支之前，用于消歧义
+            const strType = this.getAttribute('type') || 'date';
+            // 纯时间类选择器（没有年月日部分）
+            const boolTimeType = ['time', 'hour', 'minute'].includes(strType);
+
             // 直接设置为数值
             if (typeof value == 'number' && Number.isInteger(value)) {
                 // 认为是时间戳
@@ -162,6 +172,14 @@ const DateTime = (() => {
                 } else if (value < 9999) {
                     // 认为是年份
                     value = String(value);
+                } else {
+                    // 9999~10000000之间既不是明显的年份也不是明显的时间戳
+                    // 按输入框类型消歧义：时间类选择器当时间戳，日期类选择器当年份
+                    if (boolTimeType) {
+                        value = new Date(value);
+                    } else {
+                        value = String(value);
+                    }
                 }
             }
 
@@ -182,8 +200,6 @@ const DateTime = (() => {
                     arrHourMin = arrDateTime[1].toTime();
                 }
             }
-
-            const strType = this.getAttribute('type') || 'date';
 
             // 赋值
             if (strType == 'date' || strType == 'date-range') {
@@ -501,7 +517,8 @@ const DateTime = (() => {
 
                             // 跟其他面板不同，这里只刷新，点击确定再赋值
                             if (strType == 'month-range') {
-                                eleContainer.dataDate = new Date(numYear, arrRange[1], 1).toArray();
+                                // arrRange[1]是1-based月份，Date构造函数需要0-based月份
+                                eleContainer.dataDate = new Date(numYear, arrRange[1] - 1, 1).toArray();
                             } else {
                                 // 周范围选择
                                 // 这里的numYear是周数
@@ -2069,7 +2086,8 @@ const DateTime = (() => {
             <div class="${CL.date('half')}">`;
 
             // 2.2 下一年
-            if (numNextYear >= numMinYear && numNextYear < numMaxYear) {
+            // 边界改为<=，与上一年的判断对称，避免年份正好等于max时下一年被错误禁用
+            if (numNextYear >= numMinYear && numNextYear <= numMaxYear) {
                 strHtml = `${strHtml}<a href="javascript:" class="${CL.date('next')}" data-year="${numNextYear}" role="button" aria-label="下一年"></a>`;
             } else {
                 strHtml = `${strHtml}<span class="${CL.date('next')}" aria-label="下一年"></span>`;
@@ -2155,7 +2173,8 @@ const DateTime = (() => {
             <div class="${CL.date('half')}">`;
 
             // 2.2 下一年
-            if (numNextYear >= numMinYear && numNextYear < numMaxYear) {
+            // 边界改为<=，与上一年的判断对称，避免年份正好等于max时下一年被错误禁用
+            if (numNextYear >= numMinYear && numNextYear <= numMaxYear) {
                 strHtml = `${strHtml}<a href="javascript:" class="${CL.date('next')}" data-year="${numNextYear}" role="button" aria-label="下一年"></a>`;
             } else {
                 strHtml = `${strHtml}<span class="${CL.date('next')}" aria-label="下一年"></span>`;

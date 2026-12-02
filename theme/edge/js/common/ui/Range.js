@@ -103,12 +103,6 @@ class XRange extends HTMLInputElement {
                 // 给父级添加一个定位，不然相对宽度会有问题
                 this.parentNode.style.position = 'relative';
             }
-            if (this.getAttribute('from') && !this.min) {
-                this.min = this.getAttribute('from');
-            }
-            if (this.getAttribute('to') && !this.max) {
-                this.max = this.getAttribute('to');
-            }
             Object.assign(this.element, {
                 otherRange: this.cloneNode(false),
             });
@@ -172,13 +166,12 @@ class XRange extends HTMLInputElement {
             return;
         }
         // 保持html结构和视觉上一致，也就是初始值在前面，结束值在后面，如果不一致就调换位置，目的是为tab键切换正常
+        // isLeft：当前是to，却排在other前面（顺序不一致）；isRight：当前是from，却排在other后面（顺序不一致）
         const isLeft = !this.isFrom && this.nextElementSibling === eleOtherRange;
         const isRight = this.isFrom && this.nextElementSibling !== eleOtherRange;
-        const isTop = !this.isFrom && this.nextElementSibling !== eleOtherRange;
-        const isBottom = this.isFrom && this.nextElementSibling === eleOtherRange;
-        if (isTop || isRight || isBottom || isLeft) {
+        if (isLeft || isRight) {
             this.exchange = true;
-            if (isTop || isRight) {
+            if (isRight) {
                 eleOtherRange.before(this);
                 this.setAttribute('data-range', 'from');
                 eleOtherRange.setAttribute('data-range', 'to');
@@ -215,6 +208,7 @@ class XRange extends HTMLInputElement {
         const eleOtherRange = this.element && this.element.otherRange;
 
         if (eleOtherRange) {
+            eleOtherRange.style.setProperty('--scale', 100 / (max - min));
             eleOtherRange.style.setProperty('--from', this.from);
             eleOtherRange.style.setProperty('--to', this.to);
         }

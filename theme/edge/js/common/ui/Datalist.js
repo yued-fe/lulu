@@ -4,6 +4,12 @@
  * @version
  * Created: 16-03-28
  * edited: 20-07-30 edit by yanmeng
+ * edited: 26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. Delete删除建议项后val()传参类型错误（传字符串而非数据对象），导致赋值静默失效走成取值分支
+ * 2. connectedCallback中Object.assign参数顺序错误，会用默认值覆盖掉提前setParams设置的自定义配置
+ * 3. store()本地存储时splice返回值未展开，导致arrList出现嵌套数组
+ * 4. ajax请求时aria-busy在fetch之后才设置，未覆盖真正耗时的网络请求阶段
  * @description 多功能下拉数据列表
  **/
 
@@ -249,8 +255,8 @@ const Datalist = (() => {
                     // 1是搜索查询参数
                     // 2是成功后的回调
                     let funAjax = async () => {
-                        const response = await fetch(strUrlAjax);
                         this.setAttribute('aria-busy', 'true');
+                        const response = await fetch(strUrlAjax);
                         const json = await response.json();
                         this.removeAttribute('aria-busy');
 
@@ -312,7 +318,7 @@ const Datalist = (() => {
                     // 把需要提前的数组弄出来
                     let arrSplice = arrList.splice(numIndexMatch, 1);
                     // 重新连接
-                    arrList = [arrSplice, ...arrList];
+                    arrList = [arrSplice[0], ...arrList];
                 }
 
                 // 更改对应的本地存储值
@@ -817,7 +823,7 @@ const Datalist = (() => {
                             const objDataLeave =
                                 arrData[numIndex] || arrData[numIndex - 1];
                             if (objDataLeave) {
-                                this.val(objDataLeave.value);
+                                this.val(objDataLeave);
                                 // 列表刷新
                                 this.refresh(arrData);
                             } else {
@@ -998,7 +1004,7 @@ const Datalist = (() => {
             if (this.isConnectedCallback) {
                 return;
             }
-            this.params = Object.assign(this.params, {
+            this.params = Object.assign({
                 filter (data, value) {
                     // this是当前输入框元素
                     const arr = [];
@@ -1028,7 +1034,7 @@ const Datalist = (() => {
                 // 默认值是'auto'，还支持true/和false
                 placeholder: 'auto',
                 width: 'auto'
-            });
+            }, this.params);
 
             // 记住输入框默认的placeholder值
             const strAttrPlaceholder = this.getAttribute('placeholder');

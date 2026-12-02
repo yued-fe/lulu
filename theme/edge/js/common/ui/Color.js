@@ -4,6 +4,13 @@
  * @version
  * @created 16-06-03
  * @edited 20-07-16 @Gwokhov
+ * @edited 26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. 实时预览hex简写的正则{3, 4}含空格导致量词失效，改为{3,4}。
+ * 2. 输入框input事件取值用的是this.value（带#），改为eleField.value（不带#）。
+ * 3. match()/拖动色域两处hsl()字符串拼接错误（缺右括号/多余单引号），修正拼接。
+ * 4. 关键字颜色判断大小写敏感，且会误判hex简写（如fff/cafe），改为忽略大小写并排除纯hex字母组合。
+ * 5. 键盘调整明度时aria-label百分比方向与实际明度相反，改为100-百分比。
  */
 
 import './Follow.js';
@@ -201,10 +208,10 @@ class Color extends HTMLInputElement {
 
         // 输入框事件
         eleField.addEventListener('input', () => {
-            const value = this.value;
+            const value = eleField.value;
             if (/^[0-9A-F]{6}$/i.test(value) || /^[0-9A-F]{8}$/i.test(value)) {
                 this.match();
-            } else if (/^[0-9A-F]{3, 4}$/i.test(value)) {
+            } else if (/^[0-9A-F]{3,4}$/i.test(value)) {
                 this.match(Color.funRgbToHex('#' + value).replace('#', ''));
             }
         });
@@ -336,7 +343,7 @@ class Color extends HTMLInputElement {
                 eleCircle.style.left = objPos.left + 'px';
                 eleCircle.style.top = objPos.top + 'px';
 
-                const strHsl = `hsl('${[360 * numColorH, 100 * strColorS + '%', '50%'].join()})`;
+                const strHsl = `hsl(${[360 * numColorH, 100 * strColorS + '%', '50%'].join()})`;
 
                 eleCircle.style[BG_COLOR] = strHsl;
 
@@ -377,7 +384,8 @@ class Color extends HTMLInputElement {
                     const ariaLabel = eleArrow.getAttribute('aria-label');
 
                     eleArrow.style.top = numTop + 'px';
-                    eleArrow.setAttribute('aria-label', ariaLabel.replace(/\d+/, Math.round(100 * numTop / numMaxTop)));
+                    // 明度L = 1 - top/maxTop，top越大越暗，百分比需反向计算
+                    eleArrow.setAttribute('aria-label', ariaLabel.replace(/\d+/, 100 - Math.round(100 * numTop / numMaxTop)));
 
                     // 赋值，此次赋值，无需重定位
                     this.isTrustedEvent = true;
@@ -657,7 +665,7 @@ class Color extends HTMLInputElement {
             }
 
             // 滑块和尖角的颜色和位置
-            let strColor = `hsl(${[360 * numColorH, Math.round(100 * numColorS) + '%', '50%'].join()}`;
+            let strColor = `hsl(${[360 * numColorH, Math.round(100 * numColorS) + '%', '50%'].join()})`;
             eleFill.style[BG_COLOR] = strColor;
             eleCircle.style[BG_COLOR] = strColor;
         }
@@ -810,7 +818,8 @@ class Color extends HTMLInputElement {
                 // 取值还是赋值
                 if (typeof value == 'string') {
                     // 如果是纯字母，则认为是关键字
-                    if (/^[a-z]{3,}$/.test(strValue)) {
+                    // 需要忽略大小写（如Red/SkyBlue），同时排除纯十六进制字母组合（如fff/abc/cafe），避免误判
+                    if (/^[a-z]{3,}$/i.test(strValue) && !/^[0-9a-f]+$/i.test(strValue)) {
                         document.head.style.backgroundColor = strValue;
                         strValue = window.getComputedStyle(document.head).backgroundColor;
                         document.head.style.backgroundColor = '';

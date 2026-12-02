@@ -82,8 +82,14 @@ class ErrorTip {
             // window.errorTip存储的是唯一的红色提示元素
             // 改变存储的触发元素
             eleTips = objUniqueErrorTip.element.tips;
-        } else if (objParams.unique == false && eleTrigger.data && eleTrigger.data.errorTip) {
-            eleTips = eleTrigger.data.errorTip.element.tips;
+
+            // 触发元素发生切换，之前触发元素身上的出错状态需要清理
+            // 否则旧的触发元素会一直停留在is-error/aria-label状态
+            const eleOldTrigger = objUniqueErrorTip.element.trigger;
+            if (eleOldTrigger && eleOldTrigger != eleTrigger) {
+                eleOldTrigger.removeAttribute('aria-label');
+                eleOldTrigger.removeAttribute('is-error');
+            }
         } else {
             eleTips = this.create(eleTrigger);
         }
@@ -152,12 +158,22 @@ class ErrorTip {
      * @param {Element} eleTips 表示创建的红色提示元素
      */
     events (eleTips) {
+        // eleTips在唯一模式下会被多个触发元素复用，
+        // 该方法只在eleTips首次create()时绑定一次，
+        // 因此不能用闭包里固定的this（创建时那个实例），
+        // 而要实时取eleTips当前的触发元素所对应的实例
+        const getCurrentErrorTip = () => {
+            const eleCurrentTrigger = eleTips.trigger;
+            return (eleCurrentTrigger && eleCurrentTrigger.data && eleCurrentTrigger.data.errorTip) || this;
+        };
+
         // 任何键盘操作，点击，或者拉伸都会隐藏错误提示框
         document.addEventListener('keydown', (event) => {
             // ctrl/shift键不隐藏
             if (!/Control|Shift/i.test(event.code)) {
-                ErrorTip.allHide(this);
-                this.hide();
+                const objCurrent = getCurrentErrorTip();
+                ErrorTip.allHide(objCurrent);
+                objCurrent.hide();
             }
         });
 
@@ -176,13 +192,15 @@ class ErrorTip {
                 return;
             }
 
-            ErrorTip.allHide(this);
-            this.hide();
+            const objCurrent = getCurrentErrorTip();
+            ErrorTip.allHide(objCurrent);
+            objCurrent.hide();
         });
 
         window.addEventListener('resize', () => {
-            ErrorTip.allHide(this);
-            this.hide();
+            const objCurrent = getCurrentErrorTip();
+            ErrorTip.allHide(objCurrent);
+            objCurrent.hide();
         });
     }
 

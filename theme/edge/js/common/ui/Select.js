@@ -12,7 +12,7 @@ const isSupportPopover = HTMLElement.prototype.hasOwnProperty("popover");
 class Select extends HTMLSelectElement {
 
     static get observedAttributes () {
-        return ['multiple', 'disabled', 'width'];
+        return ['disabled', 'width'];
     }
 
     constructor () {
@@ -60,6 +60,9 @@ class Select extends HTMLSelectElement {
         }
         if (this.element.combobox) {
             this.element.combobox.remove();
+            this.element.combobox = null;
+            this.element.button = null;
+            this.element.datalist = null;
         }
     }
 

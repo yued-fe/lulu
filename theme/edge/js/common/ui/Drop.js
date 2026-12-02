@@ -1414,6 +1414,7 @@ class Drop extends HTMLElement {
                 eleBtn.setAttribute('for', objBtn['for']);
                 eleBtn.setAttribute('role', 'button');
             } else if (objBtn.form) {
+                eleBtn = document.createElement('button');
                 eleBtn.setAttribute('form', objBtn.form);
                 eleBtn.type = 'submit';
             } else {
@@ -1448,7 +1449,8 @@ class Drop extends HTMLElement {
         let eleTrigger = this.element.trigger;
 
         // 默认的aria状态设置
-        if (eleTrigger.open) {
+        // open是ui-drop自定义元素（this）上的状态，而非eleTrigger的属性
+        if (this.open) {
             eleTrigger.setAttribute('aria-expanded', 'true');
         } else {
             eleTrigger.setAttribute('aria-expanded', 'false');

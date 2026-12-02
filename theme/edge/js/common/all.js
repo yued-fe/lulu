@@ -612,7 +612,7 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
             '8-6': 'left',
             '1-2': 'left span-bottom',
             '7-5': 'bottom',
-            '3-2': 'right span-top'
+            '3-2': 'bottom span-left'
         };
 
         eleTarget.style.positionArea = mapInsetArea[objParams.position] || mapInsetArea[arrLegalPosition[0]];
@@ -1007,13 +1007,13 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
     if (isEdgeAdjust) {
         // 水平方向的微调
         if (strDirection == 'top') {
-            numTargetTop = numTargetTop - arrSafeArea[2];
+            numTargetTop = numTargetTop - arrSafeArea[0];
         } else if (strDirection == 'bottom') {
-            numTargetTop = numTargetTop + arrSafeArea[0];
+            numTargetTop = numTargetTop + arrSafeArea[2];
         } else if (strDirection == 'left') {
-            numTargetLeft = numTargetLeft - arrSafeArea[1];
+            numTargetLeft = numTargetLeft - arrSafeArea[3];
         } else {
-            numTargetLeft = numTargetLeft + arrSafeArea[3];
+            numTargetLeft = numTargetLeft + arrSafeArea[1];
         }
     }
 
@@ -1059,9 +1059,10 @@ HTMLElement.prototype.follow = function (eleTarget, options) {
 
 [NodeList.prototype, HTMLCollection.prototype].forEach(prop => {
     prop.follow = function () {
+        const argsFollow = arguments;
         [...this].forEach(node => {
             if (node.nodeType === 1) {
-                node.follow.apply(node, this.arguments);
+                node.follow.apply(node, argsFollow);
             }
         });
     };
@@ -1272,7 +1273,7 @@ class Tab extends HTMLElement {
         return this.hasAttribute('history') || Tab.defaults.history;
     }
     set history (value) {
-        this.toggleAttribute('history', value);
+        this.toggleAttribute('history', value && value !== 'false');
     }
     get autoplay () {
         let strAttrAutoplay = this.getAttribute('autoplay');
@@ -1399,35 +1400,46 @@ class Tab extends HTMLElement {
 
     // 初始化tab事件
     events () {
+        // 避免重复初始化导致监听器重复绑定
+        if (this.boundHandlers) {
+            return;
+        }
+        this.boundHandlers = [];
+
+        const addEvent = (ele, type, handler) => {
+            ele.addEventListener(type, handler, false);
+            this.boundHandlers.push({ ele, type, handler });
+        };
+
         // hover事件的键盘访问支持
         if (this.eventType == 'mouseover' || this.eventType == 'mouseenter') {
             // 增加延时判断，避免误经过产生的不好体验
-            this.element.trigger.addEventListener(this.eventType, () => {
-                Tab.hoverTimer = setTimeout(() => {
+            addEvent(this.element.trigger, this.eventType, () => {
+                this.hoverTimer = setTimeout(() => {
                     this.switch();
                 }, 150);
-            }, false);
+            });
             // 如果快速移出，则不执行切换
-            this.element.trigger.addEventListener(this.eventType.replace('over', 'out').replace('enter', 'leave'), () => {
-                clearTimeout(Tab.hoverTimer);
+            addEvent(this.element.trigger, this.eventType.replace('over', 'out').replace('enter', 'leave'), () => {
+                clearTimeout(this.hoverTimer);
             });
         }
 
         // 无论什么事件类型，都需要click事件兜底
-        this.element.trigger.addEventListener('click', (event) => {
+        addEvent(this.element.trigger, 'click', (event) => {
             if (/^(:?javas|#)/.test(event.target.getAttribute('href'))) {
                 event.preventDefault();
             }
             this.switch();
-        }, false);
+        });
 
         // 如果定时播放，鼠标经过暂停
         if (this.autoplay && this.name) {
             [this.element.trigger, this.element.target].forEach((ele) => {
-                ele.addEventListener('mouseenter', () => {
+                addEvent(ele, 'mouseenter', () => {
                     clearTimeout(this.timer);
                 });
-                ele.addEventListener('mouseleave', () => {
+                addEvent(ele, 'mouseleave', () => {
                     this.autoSwitch();
                 });
             });
@@ -1437,6 +1449,19 @@ class Tab extends HTMLElement {
             if (eleFirstOpenTab) {
                 eleFirstOpenTab.autoSwitch();
             }
+        }
+    }
+
+    // ui-tab元素从页面移除的时候
+    disconnectedCallback () {
+        clearTimeout(this.timer);
+        clearTimeout(this.hoverTimer);
+
+        if (this.boundHandlers) {
+            this.boundHandlers.forEach(({ ele, type, handler }) => {
+                ele.removeEventListener(type, handler, false);
+            });
+            this.boundHandlers = null;
         }
     }
 
@@ -1633,7 +1658,7 @@ const isSupportPopover = HTMLElement.prototype.hasOwnProperty("popover");
 class Select extends HTMLSelectElement {
 
     static get observedAttributes () {
-        return ['multiple', 'disabled', 'width'];
+        return ['disabled', 'width'];
     }
 
     constructor () {
@@ -1681,6 +1706,9 @@ class Select extends HTMLSelectElement {
         }
         if (this.element.combobox) {
             this.element.combobox.remove();
+            this.element.combobox = null;
+            this.element.button = null;
+            this.element.datalist = null;
         }
     }
 
@@ -3791,6 +3819,7 @@ class Drop extends HTMLElement {
                 eleBtn.setAttribute('for', objBtn['for']);
                 eleBtn.setAttribute('role', 'button');
             } else if (objBtn.form) {
+                eleBtn = document.createElement('button');
                 eleBtn.setAttribute('form', objBtn.form);
                 eleBtn.type = 'submit';
             } else {
@@ -3825,7 +3854,8 @@ class Drop extends HTMLElement {
         let eleTrigger = this.element.trigger;
 
         // 默认的aria状态设置
-        if (eleTrigger.open) {
+        // open是ui-drop自定义元素（this）上的状态，而非eleTrigger的属性
+        if (this.open) {
             eleTrigger.setAttribute('aria-expanded', 'true');
         } else {
             eleTrigger.setAttribute('aria-expanded', 'false');
@@ -3969,6 +3999,7 @@ if (document.readyState != 'loading') {
  * @edit:    17-06-19
  * @edit:    20-06-09 edit by y2x
  * @edit:    20-11-03 by zxx
+ * @edit:    26-12-02 by zxx fix blur/click this bug
  */
 // import './Follow.js';
 
@@ -4073,6 +4104,7 @@ class Tips extends HTMLElement {
         if (!eleTrigger.getAttribute('aria-label')) {
             // 创建随机id, aria需要
             const strRandomId = 'lulu_' + (Math.random() + '').replace('0.', '');
+            eleTips.id = strRandomId;
             eleTrigger.setAttribute('aria-labelledby', strRandomId);
         }
 
@@ -4187,6 +4219,12 @@ class Tips extends HTMLElement {
                 this.hide();
             }
         };
+        this.handleBlur = () => {
+            this.hide();
+        };
+        this.handleClick = () => {
+            this.show();
+        };
 
         // 事件走起
         if (this.eventType === 'hover') {
@@ -4199,9 +4237,9 @@ class Tips extends HTMLElement {
             // 但是需要是键盘访问触发的focus
             eleTrigger.addEventListener('focus', this.handleFocus);
             // 元素失焦
-            eleTrigger.addEventListener('blur', this.hide);
+            eleTrigger.addEventListener('blur', this.handleBlur);
         } else if (this.eventType === 'click') {
-            eleTrigger.addEventListener('click', this.show);
+            eleTrigger.addEventListener('click', this.handleClick);
             // 关闭
             document.addEventListener('mouseup', this.handleMouseUp);
         } else {
@@ -4451,6 +4489,8 @@ class LightTip extends HTMLElement {
         this.addEventListener('click', () => {
             // 移除元素
             this[this.closeMode]();
+            // 重新计算剩余提示的堆叠位置，避免留下空隙
+            this.position();
         });
 
         // 全局事件
@@ -4487,12 +4527,13 @@ class LightTip extends HTMLElement {
             } else {
                 this.classList.remove('ESC');
             }
-            this.tabIndex();
+            this.tabIndexFocusManage();
 
             this.isTimeHide = null;
         }
     }
 
+    // 新的元素层级总是最高
     zIndex () {
         // 只对<body>子元素进行层级最大化计算处理，这里lighttip默认的z-index值是19
         var numZIndexNew = 19;
@@ -4529,9 +4570,9 @@ class LightTip extends HTMLElement {
             ele.style.setProperty('--ui-sort-index', objMatchText[strText]);
         });
     }
-
-    // 新的元素层级总是最高
-    tabIndex () {
+    
+    // 焦点管理
+    tabIndexFocusManage () {
         var eleContainer = this;
         var eleLastActive = LightTip.lastActiveElement;
         if (this.open == true) {
@@ -4624,9 +4665,9 @@ class LightTip extends HTMLElement {
         this.innerHTML = text;
         // 提高无障碍
         if (type == 'success') {
-            this.setAttribute('aria-lable', '操作成功');
+            this.setAttribute('aria-label', '操作成功');
         } else if (type == 'error') {
-            this.setAttribute('aria-lable', '操作失败');
+            this.setAttribute('aria-label', '操作失败');
         }
 
         // append内存中创建的ui-lighttip元素
@@ -4750,8 +4791,14 @@ class ErrorTip {
             // window.errorTip存储的是唯一的红色提示元素
             // 改变存储的触发元素
             eleTips = objUniqueErrorTip.element.tips;
-        } else if (objParams.unique == false && eleTrigger.data && eleTrigger.data.errorTip) {
-            eleTips = eleTrigger.data.errorTip.element.tips;
+
+            // 触发元素发生切换，之前触发元素身上的出错状态需要清理
+            // 否则旧的触发元素会一直停留在is-error/aria-label状态
+            const eleOldTrigger = objUniqueErrorTip.element.trigger;
+            if (eleOldTrigger && eleOldTrigger != eleTrigger) {
+                eleOldTrigger.removeAttribute('aria-label');
+                eleOldTrigger.removeAttribute('is-error');
+            }
         } else {
             eleTips = this.create(eleTrigger);
         }
@@ -4820,12 +4867,22 @@ class ErrorTip {
      * @param {Element} eleTips 表示创建的红色提示元素
      */
     events (eleTips) {
+        // eleTips在唯一模式下会被多个触发元素复用，
+        // 该方法只在eleTips首次create()时绑定一次，
+        // 因此不能用闭包里固定的this（创建时那个实例），
+        // 而要实时取eleTips当前的触发元素所对应的实例
+        const getCurrentErrorTip = () => {
+            const eleCurrentTrigger = eleTips.trigger;
+            return (eleCurrentTrigger && eleCurrentTrigger.data && eleCurrentTrigger.data.errorTip) || this;
+        };
+
         // 任何键盘操作，点击，或者拉伸都会隐藏错误提示框
         document.addEventListener('keydown', (event) => {
             // ctrl/shift键不隐藏
             if (!/Control|Shift/i.test(event.code)) {
-                ErrorTip.allHide(this);
-                this.hide();
+                const objCurrent = getCurrentErrorTip();
+                ErrorTip.allHide(objCurrent);
+                objCurrent.hide();
             }
         });
 
@@ -4844,13 +4901,15 @@ class ErrorTip {
                 return;
             }
 
-            ErrorTip.allHide(this);
-            this.hide();
+            const objCurrent = getCurrentErrorTip();
+            ErrorTip.allHide(objCurrent);
+            objCurrent.hide();
         });
 
         window.addEventListener('resize', () => {
-            ErrorTip.allHide(this);
-            this.hide();
+            const objCurrent = getCurrentErrorTip();
+            ErrorTip.allHide(objCurrent);
+            objCurrent.hide();
         });
     }
 
@@ -5181,12 +5240,6 @@ class XRange extends HTMLInputElement {
                 // 给父级添加一个定位，不然相对宽度会有问题
                 this.parentNode.style.position = 'relative';
             }
-            if (this.getAttribute('from') && !this.min) {
-                this.min = this.getAttribute('from');
-            }
-            if (this.getAttribute('to') && !this.max) {
-                this.max = this.getAttribute('to');
-            }
             Object.assign(this.element, {
                 otherRange: this.cloneNode(false),
             });
@@ -5250,13 +5303,12 @@ class XRange extends HTMLInputElement {
             return;
         }
         // 保持html结构和视觉上一致，也就是初始值在前面，结束值在后面，如果不一致就调换位置，目的是为tab键切换正常
+        // isLeft：当前是to，却排在other前面（顺序不一致）；isRight：当前是from，却排在other后面（顺序不一致）
         const isLeft = !this.isFrom && this.nextElementSibling === eleOtherRange;
         const isRight = this.isFrom && this.nextElementSibling !== eleOtherRange;
-        const isTop = !this.isFrom && this.nextElementSibling !== eleOtherRange;
-        const isBottom = this.isFrom && this.nextElementSibling === eleOtherRange;
-        if (isTop || isRight || isBottom || isLeft) {
+        if (isLeft || isRight) {
             this.exchange = true;
-            if (isTop || isRight) {
+            if (isRight) {
                 eleOtherRange.before(this);
                 this.setAttribute('data-range', 'from');
                 eleOtherRange.setAttribute('data-range', 'to');
@@ -5293,6 +5345,7 @@ class XRange extends HTMLInputElement {
         const eleOtherRange = this.element && this.element.otherRange;
 
         if (eleOtherRange) {
+            eleOtherRange.style.setProperty('--scale', 100 / (max - min));
             eleOtherRange.style.setProperty('--from', this.from);
             eleOtherRange.style.setProperty('--to', this.to);
         }
@@ -5332,6 +5385,13 @@ if (!customElements.get('ui-range')) {
  * @version
  * @created 16-06-03
  * @edited 20-07-16 @Gwokhov
+ * @edited 26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. 实时预览hex简写的正则{3, 4}含空格导致量词失效，改为{3,4}。
+ * 2. 输入框input事件取值用的是this.value（带#），改为eleField.value（不带#）。
+ * 3. match()/拖动色域两处hsl()字符串拼接错误（缺右括号/多余单引号），修正拼接。
+ * 4. 关键字颜色判断大小写敏感，且会误判hex简写（如fff/cafe），改为忽略大小写并排除纯hex字母组合。
+ * 5. 键盘调整明度时aria-label百分比方向与实际明度相反，改为100-百分比。
  */
 
 // import './Follow.js';
@@ -5529,10 +5589,10 @@ class Color extends HTMLInputElement {
 
         // 输入框事件
         eleField.addEventListener('input', () => {
-            const value = this.value;
+            const value = eleField.value;
             if (/^[0-9A-F]{6}$/i.test(value) || /^[0-9A-F]{8}$/i.test(value)) {
                 this.match();
-            } else if (/^[0-9A-F]{3, 4}$/i.test(value)) {
+            } else if (/^[0-9A-F]{3,4}$/i.test(value)) {
                 this.match(Color.funRgbToHex('#' + value).replace('#', ''));
             }
         });
@@ -5664,7 +5724,7 @@ class Color extends HTMLInputElement {
                 eleCircle.style.left = objPos.left + 'px';
                 eleCircle.style.top = objPos.top + 'px';
 
-                const strHsl = `hsl('${[360 * numColorH, 100 * strColorS + '%', '50%'].join()})`;
+                const strHsl = `hsl(${[360 * numColorH, 100 * strColorS + '%', '50%'].join()})`;
 
                 eleCircle.style[BG_COLOR] = strHsl;
 
@@ -5705,7 +5765,8 @@ class Color extends HTMLInputElement {
                     const ariaLabel = eleArrow.getAttribute('aria-label');
 
                     eleArrow.style.top = numTop + 'px';
-                    eleArrow.setAttribute('aria-label', ariaLabel.replace(/\d+/, Math.round(100 * numTop / numMaxTop)));
+                    // 明度L = 1 - top/maxTop，top越大越暗，百分比需反向计算
+                    eleArrow.setAttribute('aria-label', ariaLabel.replace(/\d+/, 100 - Math.round(100 * numTop / numMaxTop)));
 
                     // 赋值，此次赋值，无需重定位
                     this.isTrustedEvent = true;
@@ -5985,7 +6046,7 @@ class Color extends HTMLInputElement {
             }
 
             // 滑块和尖角的颜色和位置
-            let strColor = `hsl(${[360 * numColorH, Math.round(100 * numColorS) + '%', '50%'].join()}`;
+            let strColor = `hsl(${[360 * numColorH, Math.round(100 * numColorS) + '%', '50%'].join()})`;
             eleFill.style[BG_COLOR] = strColor;
             eleCircle.style[BG_COLOR] = strColor;
         }
@@ -6138,7 +6199,8 @@ class Color extends HTMLInputElement {
                 // 取值还是赋值
                 if (typeof value == 'string') {
                     // 如果是纯字母，则认为是关键字
-                    if (/^[a-z]{3,}$/.test(strValue)) {
+                    // 需要忽略大小写（如Red/SkyBlue），同时排除纯十六进制字母组合（如fff/abc/cafe），避免误判
+                    if (/^[a-z]{3,}$/i.test(strValue) && !/^[0-9a-f]+$/i.test(strValue)) {
                         document.head.style.backgroundColor = strValue;
                         strValue = window.getComputedStyle(document.head).backgroundColor;
                         document.head.style.backgroundColor = '';
@@ -7273,6 +7335,12 @@ window.Dialog = Dialog;
  * @version
  * Created: 16-03-28
  * edited: 20-07-30 edit by yanmeng
+ * edited: 26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. Delete删除建议项后val()传参类型错误（传字符串而非数据对象），导致赋值静默失效走成取值分支
+ * 2. connectedCallback中Object.assign参数顺序错误，会用默认值覆盖掉提前setParams设置的自定义配置
+ * 3. store()本地存储时splice返回值未展开，导致arrList出现嵌套数组
+ * 4. ajax请求时aria-busy在fetch之后才设置，未覆盖真正耗时的网络请求阶段
  * @description 多功能下拉数据列表
  **/
 
@@ -7518,8 +7586,8 @@ const Datalist = (() => {
                     // 1是搜索查询参数
                     // 2是成功后的回调
                     let funAjax = async () => {
-                        const response = await fetch(strUrlAjax);
                         this.setAttribute('aria-busy', 'true');
+                        const response = await fetch(strUrlAjax);
                         const json = await response.json();
                         this.removeAttribute('aria-busy');
 
@@ -7581,7 +7649,7 @@ const Datalist = (() => {
                     // 把需要提前的数组弄出来
                     let arrSplice = arrList.splice(numIndexMatch, 1);
                     // 重新连接
-                    arrList = [arrSplice, ...arrList];
+                    arrList = [arrSplice[0], ...arrList];
                 }
 
                 // 更改对应的本地存储值
@@ -8086,7 +8154,7 @@ const Datalist = (() => {
                             const objDataLeave =
                                 arrData[numIndex] || arrData[numIndex - 1];
                             if (objDataLeave) {
-                                this.val(objDataLeave.value);
+                                this.val(objDataLeave);
                                 // 列表刷新
                                 this.refresh(arrData);
                             } else {
@@ -8267,7 +8335,7 @@ const Datalist = (() => {
             if (this.isConnectedCallback) {
                 return;
             }
-            this.params = Object.assign(this.params, {
+            this.params = Object.assign({
                 filter (data, value) {
                     // this是当前输入框元素
                     const arr = [];
@@ -8297,7 +8365,7 @@ const Datalist = (() => {
                 // 默认值是'auto'，还支持true/和false
                 placeholder: 'auto',
                 width: 'auto'
-            });
+            }, this.params);
 
             // 记住输入框默认的placeholder值
             const strAttrPlaceholder = this.getAttribute('placeholder');
@@ -8363,7 +8431,14 @@ if (!customElements.get('ui-datalist')) {
  * @version
  * @created: 15-07-03
  * @edited:   19-11-12
- * @edited:    20-07-27 edit by wanghao
+ * @edited:   20-07-27 edit by wanghao
+ * @edited:   26-1202 edited by zhangxinxu
+ * 修复点：
+ * 1. dateToWeek()年份改用ISO校正后的年份，修复跨年时年份与周数错配。
+ * 2. month-range切换年份时月份补-1，修复1-based被当0-based导致的月份偏移。
+ * 3. toTime()空值统一补'00'占位，修复filter过滤空串导致的数组错位。
+ * 4. week-range/month-range"下一年"边界由<改为<=，与"上一年"对称。
+ * 5. minMaxConvert()中9999~10000000区间按type消歧义：时间类型当时间戳，日期类型当年份。
  */
 
 // import './Follow.js';
@@ -8391,16 +8466,14 @@ const DateTime = (() => {
 
     // 日期转第xxxx-xx周的方法
     function dateToWeek(date) {
-        // 将输入的日期字符串转换为 Date 对象
-        const inputDate = typeof date == 'string' ? new Date(date) : date;
-        // 获取年份
-        const year = inputDate.getFullYear();
         // 计算 ISO 周数
         const d = new Date(date);
         d.setHours(0, 0, 0, 0);
         d.setDate(d.getDate() + 4 - (d.getDay() || 7));
         const yearStart = new Date(d.getFullYear(), 0, 1);
         const weekNo = Math.ceil(((d - yearStart) / 8.64e7 + 1) / 7);
+        // 年份需要使用ISO校正后的年份，否则跨年边界（如2023-01-01）会与周数不匹配
+        const year = d.getFullYear();
         // 补全周数为两位数
         const paddedWeek = String(weekNo).padStart(2, '0');
         return `${year}-${paddedWeek}W`;
@@ -8450,13 +8523,13 @@ const DateTime = (() => {
 
     String.prototype.toTime = function () {
         let arrTime = this.trim().split(':').map((hm, index) => {
+            // 负数字符串已被下面的\D正则匹配到"-"而拦截，此分支实际不可达
+            // 空字符串会被filter过滤掉导致后续数组错位，因此改为统一补'00'
             if (!hm || /\D/.test(hm))  {
-                return '';
+                return '00';
             }
 
-            if (hm < 0) {
-                return '00';
-            } else if (index === 0) {
+            if (index === 0) {
                 if (hm > 23) {
                     hm = '23';
                 }
@@ -8514,6 +8587,11 @@ const DateTime = (() => {
         }
 
         minMaxConvert (value) {
+            // 输入框类型，提前到数值分支之前，用于消歧义
+            const strType = this.getAttribute('type') || 'date';
+            // 纯时间类选择器（没有年月日部分）
+            const boolTimeType = ['time', 'hour', 'minute'].includes(strType);
+
             // 直接设置为数值
             if (typeof value == 'number' && Number.isInteger(value)) {
                 // 认为是时间戳
@@ -8522,6 +8600,14 @@ const DateTime = (() => {
                 } else if (value < 9999) {
                     // 认为是年份
                     value = String(value);
+                } else {
+                    // 9999~10000000之间既不是明显的年份也不是明显的时间戳
+                    // 按输入框类型消歧义：时间类选择器当时间戳，日期类选择器当年份
+                    if (boolTimeType) {
+                        value = new Date(value);
+                    } else {
+                        value = String(value);
+                    }
                 }
             }
 
@@ -8542,8 +8628,6 @@ const DateTime = (() => {
                     arrHourMin = arrDateTime[1].toTime();
                 }
             }
-
-            const strType = this.getAttribute('type') || 'date';
 
             // 赋值
             if (strType == 'date' || strType == 'date-range') {
@@ -8861,7 +8945,8 @@ const DateTime = (() => {
 
                             // 跟其他面板不同，这里只刷新，点击确定再赋值
                             if (strType == 'month-range') {
-                                eleContainer.dataDate = new Date(numYear, arrRange[1], 1).toArray();
+                                // arrRange[1]是1-based月份，Date构造函数需要0-based月份
+                                eleContainer.dataDate = new Date(numYear, arrRange[1] - 1, 1).toArray();
                             } else {
                                 // 周范围选择
                                 // 这里的numYear是周数
@@ -10429,7 +10514,8 @@ const DateTime = (() => {
             <div class="${CL.date('half')}">`;
 
             // 2.2 下一年
-            if (numNextYear >= numMinYear && numNextYear < numMaxYear) {
+            // 边界改为<=，与上一年的判断对称，避免年份正好等于max时下一年被错误禁用
+            if (numNextYear >= numMinYear && numNextYear <= numMaxYear) {
                 strHtml = `${strHtml}<a href="javascript:" class="${CL.date('next')}" data-year="${numNextYear}" role="button" aria-label="下一年"></a>`;
             } else {
                 strHtml = `${strHtml}<span class="${CL.date('next')}" aria-label="下一年"></span>`;
@@ -10515,7 +10601,8 @@ const DateTime = (() => {
             <div class="${CL.date('half')}">`;
 
             // 2.2 下一年
-            if (numNextYear >= numMinYear && numNextYear < numMaxYear) {
+            // 边界改为<=，与上一年的判断对称，避免年份正好等于max时下一年被错误禁用
+            if (numNextYear >= numMinYear && numNextYear <= numMaxYear) {
                 strHtml = `${strHtml}<a href="javascript:" class="${CL.date('next')}" data-year="${numNextYear}" role="button" aria-label="下一年"></a>`;
             } else {
                 strHtml = `${strHtml}<span class="${CL.date('next')}" aria-label="下一年"></span>`;
@@ -12217,10 +12304,10 @@ const Validate = (() => {
                     if (strType.includes('datetime')) {
                         strValue = strValue.replace('T', ' ');
                         if (strAttrMin) {
-                            strAttrMin.replaceAll('/', '-').replace('T', ' ');
+                            strAttrMin = strAttrMin.replaceAll('/', '-').replace('T', ' ');
                         }
                         if (strAttrMax) {
-                            strAttrMax.replaceAll('/', '-').replace('T', ' ');
+                            strAttrMax = strAttrMax.replaceAll('/', '-').replace('T', ' ');
                         }
                     }
 
@@ -12240,14 +12327,22 @@ const Validate = (() => {
                     }
                     // hour, minute, time类型的范围
                     if ((strType == 'hour' || strType == 'minute' || strType == 'time') && strAttrMin && strAttrStep) {
-                        const minuteValue = strValue.split(':')[1];
-                        const minuteMin = strAttrMin.split(':')[1];
+                        const arrValue = strValue.split(':');
+                        const arrMin = strAttrMin.split(':');
 
-                        if (strType == 'hour' && (minuteValue != minuteMin || (strValue.split(':')[0] - strAttrMin.split(':')[0]) % strAttrStep != 0)) {
-                            // 小时，则是分钟要一致，小时数正好step
-                            objValidateState.stepMismatch = true;
-                        } else if ((minuteValue - minuteMin) % strAttrStep !== 0) {
-                            objValidateState.stepMismatch = true;
+                        if (strType == 'hour') {
+                            // 小时类型，分钟必须与min一致，小时差正好是step的整数倍
+                            if (arrValue[1] != arrMin[1] || (arrValue[0] - arrMin[0]) % strAttrStep != 0) {
+                                objValidateState.stepMismatch = true;
+                            }
+                        } else {
+                            // minute, time类型，换算成总分钟数再比较，避免跨小时的差值被漏算
+                            const numTotalValue = arrValue[0] * 60 + Number(arrValue[1] || 0);
+                            const numTotalMin = arrMin[0] * 60 + Number(arrMin[1] || 0);
+
+                            if ((numTotalValue - numTotalMin) % strAttrStep !== 0) {
+                                objValidateState.stepMismatch = true;
+                            }
                         }
                     }
                 } else {
@@ -13855,7 +13950,8 @@ class Pagination extends HTMLElement {
         this.render(this.per, this.total);
         this.page.addEventListener('click', (ev) => {
             const item = ev.target.closest('.ui-page');
-            if (item) {
+            // 省略号元素无 data-current，且 disabled 对 <a> 无效，这里需要显式过滤
+            if (item && !item.disabled && item.dataset.current !== undefined) {
                 this.nativeClick = true;
                 this.current = Number(item.dataset.current);
             }
@@ -14158,60 +14254,72 @@ const Table = (function () {
             this.element = this.element || {};
 
             // 内置的固定参数
-            this.params.parse = (data) => {
-                // 如果有模板，按照模板和内置的ES6模板字符串语法进行渲染
-                if (this.params.template) {
-                    return this.params.template.interpolate(data);
-                }
+            // 如果页面中已经设置了自定义的解析方法，则保留
+            if (typeof this.params.parse != 'function') {
+                this.params.parse = (data) => {
+                    // 如果有模板，按照模板和内置的ES6模板字符串语法进行渲染
+                    if (this.params.template) {
+                        return this.params.template.interpolate(data);
+                    }
 
-                return '';
-            };
+                    return '';
+                };
+            }
 
             // 其他参数的设置
-            this.params.ajax = {};
-            this.params.form = {};
-            this.params.list = [15, 30, 50];
-            this.params.page = {
+            // 已经存在的参数需要保留，避免元素升级时候被默认值重置
+            this.params.ajax = Object.assign({}, this.params.ajax);
+            this.params.form = Object.assign({}, this.params.form);
+            this.params.list = this.params.list || [15, 30, 50];
+            this.params.page = Object.assign({
                 // 总数据量
                 total: 0,
                 // 每页显示数目
                 per: 15,
                 // 当前的页数
-                current: 1,
+                current: 1
+            }, this.params.page);
 
-                // 与后台交互时候UI分页需要的参数和后台分页参数对应关系
-                // 下面注释的是起点个人中心的接口对应关系
-                // 其中key表示后台分页数据在那个接口名称下，例如，下面注释内容表示的JSON数据结构是：
-                // {
-                //     "code": 0,
-                //     "data": {
-                //         "pageInfo": {
-                //             "pageIndex": 1,
-                //             "pageSize": 20,
-                //             "pageMax": 6,
-                //             "totalCount": 113
-                //          }
-                //     }
-                // }
-                // keyMap: {
-                //     key: 'pageInfo',
-                //     total: 'totalCount',
-                //     per: 'pageSize',
-                //     current: 'pageIndex'
-                // }
-                // 下面这里未注释的是默认设定
-                keyMap: Table.defaultKeyMap
-            };
+            // 与后台交互时候UI分页需要的参数和后台分页参数对应关系
+            // 下面注释的是起点个人中心的接口对应关系
+            // 其中key表示后台分页数据在那个接口名称下，例如，下面注释内容表示的JSON数据结构是：
+            // {
+            //     "code": 0,
+            //     "data": {
+            //         "pageInfo": {
+            //             "pageIndex": 1,
+            //             "pageSize": 20,
+            //             "pageMax": 6,
+            //             "totalCount": 113
+            //          }
+            //     }
+            // }
+            // keyMap: {
+            //     key: 'pageInfo',
+            //     total: 'totalCount',
+            //     per: 'pageSize',
+            //     current: 'pageIndex'
+            // }
+            // 下面这里未注释的是默认设定
+            this.params.page.keyMap = Object.assign({}, Table.defaultKeyMap, this.params.page.keyMap || {});
         }
 
         setParams (options) {
-            options = options || {};
+            options = Object.assign({}, options || {});
+
+            // page, ajax, form是嵌套对象，这里做一层合并，
+            // 避免整体替换导致已经设置的其他参数丢失
+            ['page', 'ajax', 'form'].forEach(key => {
+                if (options[key]) {
+                    options[key] = Object.assign({}, this.params[key], options[key]);
+                }
+            });
 
             // 分页数据中的keyMap也是一个可选参数对象
             // 为了支持嵌套合并，这里提前处理下
             let objPageOption = options.page;
             if (objPageOption) {
-                objPageOption.keyMap = Object.assign({}, this.params.page.keyMap || Table.defaultKeyMap, objPageOption.keyMap || {});
+                objPageOption.keyMap = Object.assign({}, Table.defaultKeyMap, this.params.page.keyMap || {}, objPageOption.keyMap || {});
             }
 
             this.params = Object.assign(this.params, options);
@@ -14224,13 +14332,30 @@ const Table = (function () {
          * @return {[type]} [description]
          */
         events () {
+            // 避免重复初始化导致监听器重复绑定
+            if (this.isEventsBound) {
+                return;
+            }
+
+            this.boundHandlers = [];
+
+            // 事件绑定，同时记录，方便元素移除的时候清理
+            const addEvent = (ele, type, handler) => {
+                ele.addEventListener(type, handler, false);
+                this.boundHandlers.push({
+                    ele,
+                    type,
+                    handler
+                });
+            };
+
             // 实例暴露的参数
             let objParams = this.params;
             let objElement = this.element;
 
             // 一些事件
             // 单复选框选中效果
-            this.addEventListener('click', function (event) {
+            addEvent(this, 'click', function (event) {
                 let eleCheckbox = event.target;
 
                 if (!eleCheckbox || eleCheckbox.type != 'checkbox') {
@@ -14304,7 +14429,7 @@ const Table = (function () {
             });
 
             // 点击列表，只有不是a元素或者是复选框本身，选中当前复选框
-            this.addEventListener('click', function (event) {
+            addEvent(this, 'click', function (event) {
                 let eleTarget = event.target;
                 let eleCheckbox = null;
 
@@ -14319,7 +14444,14 @@ const Table = (function () {
             // 分页选择的事件处理
             let elePagination = this.element.pagination;
             if (elePagination) {
-                elePagination.addEventListener('change', event => {
+                addEvent(elePagination, 'change', event => {
+                    // 请求尚未结束，忽略此次分页变化，并还原分页的页码显示
+                    if (this.getAttribute('aria-busy') == 'true') {
+                        this.page();
+
+                        return;
+                    }
+
                     let numCurrent = event.detail.current;
                     // 更新分页
                     objParams.page.current = numCurrent;
@@ -14338,7 +14470,9 @@ const Table = (function () {
             let elePer = objElement.drop;
 
             // 触发分页数量的下拉元素
-            if (elePer && elePer.list) {
+            // 下拉列表只需要初始化一次，避免元素重新插入后重复绑定
+            if (elePer && elePer.list && !this.isDropBound) {
+                this.isDropBound = true;
                 if (strStoreId && localStorage[strStoreId]) {
                     numCurrentPer = localStorage[strStoreId];
                     objParams.page.per = Number(numCurrentPer);
@@ -14390,6 +14524,8 @@ const Table = (function () {
                     }
                 });
             }
+
+            this.isEventsBound = true;
         }
 
         /**
@@ -14408,6 +14544,10 @@ const Table = (function () {
             if (this.getAttribute('aria-busy') == 'true') {
                 return this;
             }
+
+            // 标记忙碌状态，整个请求周期内有效，
+            // 避免滚动缓动期间重复发起请求
+            this.setAttribute('aria-busy', 'true');
 
             // 列表容器元素
             let eleContainer = this.parentElement;
@@ -14432,7 +14572,12 @@ const Table = (function () {
                     objAjaxForm.url = strAttrAction;
                 }
                 eleForm.querySelectorAll('input[name]:enabled, select[name]:enabled, textarea[name]:enabled').forEach(ele => {
-                    if (/^(?:submit|image|file)$/.test(ele.type)) {
+                    // 按钮和文件元素不参与参数收集
+                    if (/^(?:submit|image|file|button|reset)$/.test(ele.type)) {
+                        return;
+                    }
+                    // 未选中的复选框和单选框是没有值的
+                    if (/^(?:checkbox|radio)$/.test(ele.type) && ele.checked == false) {
                         return;
                     }
                     objAjaxForm.data[ele.name] = ele.value;
@@ -14443,6 +14588,9 @@ const Table = (function () {
 
             // ajax地址是必需项
             if (!objAjax.url) {
+                // 状态还原
+                this.removeAttribute('aria-busy');
+
                 if (this.element.pagination) {
                     this.element.pagination.loading = false;
                 }
@@ -14472,20 +14620,17 @@ const Table = (function () {
 
             // 发送给后台的分页数据的键值对
             let dataPage = {};
-            let objKeyMap = objParams.page.keyMap;
+            // 分页字段映射关系，容错处理，避免params.page被整体替换后出错
+            let objKeyMap = Object.assign({}, Table.defaultKeyMap, objParams.page.keyMap || {});
 
-            if (objKeyMap) {
-                dataPage[objKeyMap['current']] = objParams.page.current;
-                dataPage[objKeyMap['per']] = objParams.page.per;
-            }
+            dataPage[objKeyMap['current']] = objParams.page.current;
+            dataPage[objKeyMap['per']] = objParams.page.per;
 
             // current和per数据的更新
             let objDataSend = Object.assign({}, dataPage, dataForm, dataOptions, data);
 
-            if (objKeyMap) {
-                objParams.page.current = objDataSend[objKeyMap['current']];
-                objParams.page.per = objDataSend[objKeyMap['per']];
-            }
+            objParams.page.current = objDataSend[objKeyMap['current']];
+            objParams.page.per = objDataSend[objKeyMap['per']];
 
             // 2. url get请求地址合并
             let objAjaxParams = new URLSearchParams(objDataSend);
@@ -14525,6 +14670,7 @@ const Table = (function () {
             const funComplete = () => {
                 // 请求结束标志量
                 this.removeAttribute('aria-busy');
+                this.xhr = null;
                 // 去除中间的大loading
                 if (objElement.loading) {
                     objElement.loading.style.display = 'none';
@@ -14545,6 +14691,10 @@ const Table = (function () {
             // 执行Ajax请求的方法
             const funAjax = () => {
                 const xhr = new XMLHttpRequest();
+
+                // 记录请求对象，元素移除的时候可以终止请求
+                this.xhr = xhr;
+
                 // 建立连接
                 xhr.open('GET', strUrlAjax);
                 // 发送header信息
@@ -14574,10 +14724,19 @@ const Table = (function () {
                         return;
                     }
 
-                    let strHtml = objParams.parse(json);
+                    // 渲染列表内容，模板或者解析方法异常时候需要有提示
+                    let strHtml = '';
+
+                    try {
+                        strHtml = objParams.parse(json) || '';
+                    } catch (event) {
+                        funError('数据渲染出错，请稍后重试');
+
+                        return;
+                    }
 
                     // 如果解析后无数据，显示空提示信息
-                    eleTbody.innerHTML = strHtml || '';
+                    eleTbody.innerHTML = strHtml;
 
                     let eleEmpty = objElement.empty;
 
@@ -14595,14 +14754,16 @@ const Table = (function () {
 
                     // 获得后端返回的分页总数
                     let jsonKey = objKeyMap.key;
+                    // 分页数据，容错处理，避免后端返回数据不完整时候报错
+                    let objJsonData = json.data || {};
                     // 总数目
                     let numTotal;
 
                     if (jsonKey) {
-                        numTotal = json.data[jsonKey][objKeyMap['total']];
-                    } else {
-                        numTotal = json.data[objKeyMap['total']];
+                        objJsonData = objJsonData[jsonKey] || {};
                     }
+
+                    numTotal = objJsonData[objKeyMap['total']];
 
                     // 修改总数值并显示
                     if (numTotal || numTotal == 0) {
@@ -14630,9 +14791,6 @@ const Table = (function () {
                 };
 
                 xhr.send();
-
-                // 标记输入框忙碌状态
-                this.setAttribute('aria-busy', 'true');
             };
 
             // 滚动到表格上边缘
@@ -14692,7 +14850,7 @@ const Table = (function () {
                 numScrollTop = objBound.top + numScrollTop;
                 Table.scrollTopTo(numScrollTop, funAjax);
             } else if (!this.isFirstAjax && objBound.top > window.innerHeight) {
-                numScrollTop = numScrollTop - objBound.top;
+                numScrollTop = numScrollTop + objBound.top;
                 Table.scrollTopTo(numScrollTop, funAjax);
             } else {
                 funAjax();
@@ -14720,10 +14878,12 @@ const Table = (function () {
             }
 
             // 分页数据的设置
+            // total为0是有效数据，需要严格判空
+            // per需要在current之前赋值，因为页码的合法范围依赖每页的数目
             const objParamPage = {
-                total: total || objPage.total,
-                current: objPage.current,
+                total: typeof total == 'undefined' || total === null ? objPage.total : total,
                 per: objPage.per,
+                current: objPage.current,
                 mode: objPage.mode || 'long'
             };
 
@@ -14761,6 +14921,11 @@ const Table = (function () {
 
         // 元素进入页面时候的生命周期函数执行
         connectedCallback () {
+            // 避免重复初始化
+            if (this.isConnectedCallback) {
+                return;
+            }
+
             // 获得数据
             let eleTbody = this.querySelector('tbody');
             if (!eleTbody) {
@@ -14818,7 +14983,7 @@ const Table = (function () {
             }
 
             // 为了动态呈现的列表可以先设置参数，后执行，这里延后
-            setTimeout(() => {
+            this.timerConnect = setTimeout(() => {
                 // 事件绑定和处理
                 this.events();
 
@@ -14844,13 +15009,55 @@ const Table = (function () {
 
             this.dispatchEvent(new CustomEvent('DOMContentLoaded'));
         }
+
+        // 元素从页面移除的时候
+        disconnectedCallback () {
+            // 终止未完成的请求
+            if (this.xhr) {
+                this.xhr.abort();
+                this.xhr = null;
+
+                this.removeAttribute('aria-busy');
+            }
+
+            // 清除延迟的初始化
+            clearTimeout(this.timerConnect);
+
+            // 移除已经绑定的事件，重新插入页面后还会再次绑定
+            if (this.boundHandlers) {
+                this.boundHandlers.forEach(({ ele, type, handler }) => {
+                    ele.removeEventListener(type, handler, false);
+                });
+
+                this.boundHandlers = null;
+            }
+
+            this.isEventsBound = false;
+            this.isConnectedCallback = false;
+        }
     }
 
     if (!('').interpolate) {
         // 字符串转模板字符串 https://www.zhangxinxu.com/wordpress/2020/10/es6-html-template-literal/
         String.prototype.interpolate = function (params) {
-            const names = Object.keys(params);
-            const vals = Object.values(params);
+            params = params || {};
+
+            // 只有合法的JavaScript标识符才能作为函数的参数名
+            const regIdentifier = /^[A-Za-z_$\u00A0-\uFFFF][\w$\u00A0-\uFFFF]*$/;
+            // 下面这些是JavaScript的保留字，也不能作为参数名
+            const arrReserved = ['break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield', 'await'];
+
+            const names = [];
+            const vals = [];
+
+            Object.keys(params).forEach(name => {
+                // 不合法的键名直接忽略，避免整个模板编译报错
+                if (regIdentifier.test(name) && arrReserved.includes(name) == false) {
+                    names.push(name);
+                    vals.push(params[name]);
+                }
+            });
+
             return new Function(...names, `return \`${(function (str) {
                 return str.replace(/&(lt|gt|amp|quot);/ig, function (all, t) {
                     return ({
@@ -14915,10 +15122,22 @@ class Form extends HTMLFormElement {
         // 回调方法们
         this.callback = this.callback || {};
 
+        const eleForm = this;
+
+        // 验证参数，取值等同于Validate options中的validate
+        // 这里使用存取器实现，支持实例化后再赋值
+        let dataValidate = this.params.validate || null;
+
         Object.defineProperty(this.params, 'validate', {
+            configurable: true,
+            get () {
+                return dataValidate;
+            },
             set (value) {
-                if (this.validate) {
-                    this.validate.setCustomValidity(value);
+                dataValidate = value;
+                // 验证实例已经创建，则直接更新自定义验证
+                if (eleForm.validate) {
+                    eleForm.validate.setCustomValidity(value);
                 }
             }
         });
@@ -14997,23 +15216,40 @@ class Form extends HTMLFormElement {
             });
         }
 
-        // 请求类型不同，数据地址也不一样
-        let strSearchParams = new URLSearchParams(objFormData).toString();
-
-        if (strMethod.toLowerCase() == 'get') {
-            if (strUrl.split('?').length > 1) {
-                strUrl = strUrl + '&' + strSearchParams;
-            } else {
-                strUrl = strUrl + '?' + strSearchParams;
-            }
-        }
-
         // 4. 请求走起来
         let xhr = new XMLHttpRequest();
+        // 先open，这样beforeSend回调中才可以设置请求头
         xhr.open(strMethod, strUrl);
+
+        // 记录beforeSend中设置的请求头，用于GET请求重新open后的还原
+        const arrRequestHeaders = [];
+        const funSetRequestHeader = xhr.setRequestHeader;
+
+        xhr.setRequestHeader = function (key, value) {
+            arrRequestHeaders.push([key, value]);
+            return funSetRequestHeader.call(this, key, value);
+        };
 
         if (optionCallback.beforeSend) {
             optionCallback.beforeSend.call(this, xhr, objFormData);
+        }
+
+        // 恢复原生的请求头设置方法
+        delete xhr.setRequestHeader;
+
+        // 注意：请求数据的序列化必须放在beforeSend之后，
+        // 这样回调中追加的数据才可以被提交
+        const strSearchParams = new URLSearchParams(objFormData).toString();
+
+        // 请求类型不同，数据地址也不一样
+        if (strMethod.toLowerCase() == 'get' && strSearchParams) {
+            // GET的数据是拼在请求地址上的，需要按照beforeSend处理后的数据重新open
+            xhr.open(strMethod, strUrl + (strUrl.split('?').length > 1 ? '&' : '?') + strSearchParams);
+
+            // 重新open会清空请求头，这里还原beforeSend中的设置
+            arrRequestHeaders.forEach(function (arrHeader) {
+                funSetRequestHeader.call(xhr, arrHeader[0], arrHeader[1]);
+            });
         }
 
         // 请求结束
@@ -15077,30 +15313,50 @@ class Form extends HTMLFormElement {
         };
 
         // 请求错误
-        xhr.onerror = () => {
+        xhr.onerror = (event) => {
             new LightTip('网络异常，刚才的操作没有成功，您可以稍后重试。', 'error');
             // 回调
             if (optionCallback.error) {
-                optionCallback.error.apply(this, arguments);
+                optionCallback.error.call(this, event);
             }
             // 触发出错自定义事件
             this.dispatchEvent(new CustomEvent('error', {
                 detail: {
-                    code: -1,
-                    msg: '网络异常'
+                    data: {
+                        code: -1,
+                        msg: '网络异常'
+                    }
+                }
+            }));
+        };
+
+        // 请求超时，不会触发error事件，需要单独处理
+        xhr.ontimeout = (event) => {
+            new LightTip('请求超时，请稍后重试。', 'error');
+            // 回调
+            if (optionCallback.error) {
+                optionCallback.error.call(this, event);
+            }
+            // 触发出错自定义事件
+            this.dispatchEvent(new CustomEvent('error', {
+                detail: {
+                    data: {
+                        code: -1,
+                        msg: '请求超时'
+                    }
                 }
             }));
         };
 
         // 请求结束，无论成功还是失败
-        xhr.onloadend = () => {
+        xhr.onloadend = (event) => {
             // 菊花关闭
             eleButton.loading = false;
             // 表单恢复提交
             eleSubmit.removeAttribute('disabled');
             // 回调
             if (optionCallback.complete) {
-                optionCallback.complete.apply(this, arguments);
+                optionCallback.complete.call(this, event);
             }
 
             // 支持绑定complete事件
@@ -15109,12 +15365,25 @@ class Form extends HTMLFormElement {
 
         if (strEnctype && strEnctype.toLowerCase() === 'application/x-www-form-urlencoded') {
             xhr.send(strSearchParams);
-        } else if (strEnctype == 'application/json') {
+        } else if (strEnctype && strEnctype.toLowerCase() == 'application/json') {
             xhr.setRequestHeader('Content-Type', strEnctype);
+
             const objSend = {};
-            objFormData.forEach(function(value, key){
-                objSend[key] = value;
+            objFormData.forEach(function (value, key) {
+                // JSON无法携带文件数据，直接忽略
+                if (typeof File == 'function' && value instanceof File) {
+                    return;
+                }
+                // 同名多值（例如复选框组）需要使用数组保存
+                if (typeof objSend[key] == 'undefined') {
+                    objSend[key] = value;
+                } else if (Array.isArray(objSend[key])) {
+                    objSend[key].push(value);
+                } else {
+                    objSend[key] = [objSend[key], value];
+                }
             });
+
             xhr.send(JSON.stringify(objSend));
         } else {
             xhr.send(objFormData);
@@ -15122,14 +15391,19 @@ class Form extends HTMLFormElement {
     }
 
     connectedCallback () {
+        // 自定义验证参数，等同于Validate options中的validate
+        const options = {
+            validate: this.params.validate || []
+        };
+
         // 绑定表单验证
         this.validate = new Validate(this, () => {
             let funAvoidSend = this.params.avoidSend || this.callback.avoidSend;
-            // 验证成功之后
-            if (!funAvoidSend || !funAvoidSend(this)) {
+            // 验证成功之后，上下文this为当前表单元素
+            if (!funAvoidSend || !funAvoidSend.call(this, this)) {
                 this.ajax();
             }
-        }, this.params.validate || {});
+        }, options);
 
         // 全局事件
         this.dispatchEvent(new CustomEvent('connected', {
